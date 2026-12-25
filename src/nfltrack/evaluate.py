@@ -207,6 +207,8 @@ class PeopleReport:
     team_accuracy: float  # Share of matched player-moments on the right team.
     players_dropped: float  # Share of matched player-moments taken for a non-player.
     officials_caught: float  # Share of labelled officials recognised. NaN without labels.
+    numbers_named: float  # Share of matched player-moments with a jersey number.
+    numbers_right: float  # Share of those where it is the right one.
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -225,12 +227,19 @@ def evaluate_people(
     if "visible" in seen:
         seen = seen[seen["visible"].astype(bool)]
     if seen.empty:
-        return PeopleReport(float("nan"), float("nan"), float("nan"))
+        return PeopleReport(*[float("nan")] * 5)
     found = seen["track_id"].map(team_of)
     pairings = ({"light": "home", "dark": "away"}, {"light": "away", "dark": "home"})
     right = max(float((found.map(p) == seen["team"]).mean()) for p in pairings)
     dropped = float((~found.isin(["light", "dark"])).mean())
-    return PeopleReport(right, dropped, _officials_caught(prediction, labels))
+    named = numbers_right = float("nan")
+    if "number" in prediction and "jersey" in seen:
+        number = seen["track_id"].map(prediction.groupby("track_id")["number"].max())
+        known = number >= 0
+        named = float(known.mean())
+        numbers_right = float((number == seen["jersey"])[known].mean())
+    caught = _officials_caught(prediction, labels)
+    return PeopleReport(right, dropped, caught, named, numbers_right)
 
 
 def _officials_caught(prediction: pd.DataFrame, labels: pd.DataFrame | None) -> float:

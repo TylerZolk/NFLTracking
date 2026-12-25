@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,7 @@ from nfltrack import data
 
 OUTPUTS = Path(__file__).resolve().parents[2] / "outputs"
 BASELINES = Path(__file__).resolve().parents[2] / "configs"
+WORKERS = 5  # Plays scored at once. Each needs about 1 GB of graphics memory.
 MEANINGFUL = {  # Column: (smallest average change worth reporting, whether lower is better)
     "median_position_error_yd": (0.05, True),
     "median_speed_error_mph": (0.05, True),
@@ -22,6 +24,8 @@ MEANINGFUL = {  # Column: (smallest average change worth reporting, whether lowe
     "team_accuracy": (0.01, False),
     "players_dropped": (0.01, True),
     "officials_caught": (0.03, False),
+    "numbers_named": (0.03, False),
+    "numbers_right": (0.03, False),
 }
 TARGETS = {  # Column: (target, whether lower is better)
     "median_position_error_yd": (1.5, True),
@@ -110,28 +114,47 @@ def compare(before: dict, after: dict) -> list[str]:
     return lines
 
 
-def _eval(args: argparse.Namespace) -> None:
+def _prepare(play: str, view: str) -> None:
+    """Build the saved files for one play, which needs the graphics card to itself."""
     from nfltrack import pipeline
 
-    rows, failed = [], []
-    for play in _chosen(args):
-        try:
-            report, people, how = pipeline.score(play, args.view)
-        except pipeline.MappingError as problem:
-            failed.append(str(problem))
-            continue
-        _, quality = pipeline.field_maps(play, args.view)
-        rows.append(
-            {
-                "play": play,
-                **report.as_dict(),
-                **people.as_dict(),
-                "map_error_px": float(quality["error_px"].median()),
-                "map_ok": float(quality["ok"].mean()),
-                "shift_seconds": how.shift_seconds,
-                "rotated": how.rotated,
-            }
-        )
+    try:
+        pipeline.field_maps(play, view)
+    except pipeline.MappingError:
+        return  # Reported when it is scored.
+    pipeline.looks(play, view)
+    for closer in pipeline.closer_views(play, view):
+        pipeline.close_people(play, closer)
+
+
+def _score(play: str, view: str) -> dict | str:
+    """One row of results, or what went wrong."""
+    from nfltrack import pipeline
+
+    try:
+        report, people, how = pipeline.score(play, view)
+    except pipeline.MappingError as problem:
+        return str(problem)
+    _, quality = pipeline.field_maps(play, view)
+    return {
+        "play": play,
+        **report.as_dict(),
+        **people.as_dict(),
+        "map_error_px": float(quality["error_px"].median()),
+        "map_ok": float(quality["ok"].mean()),
+        "shift_seconds": how.shift_seconds,
+        "rotated": how.rotated,
+    }
+
+
+def _eval(args: argparse.Namespace) -> None:
+    plays = _chosen(args)
+    for play in plays:
+        _prepare(play, args.view)
+    with ProcessPoolExecutor(min(WORKERS, len(plays))) as pool:
+        results = list(pool.map(_score, plays, [args.view] * len(plays)))
+    rows = [r for r in results if isinstance(r, dict)]
+    failed = [r for r in results if isinstance(r, str)]
     if not rows:
         raise RuntimeError("no play could be scored: " + "; ".join(failed))
     table = pd.DataFrame(rows)
@@ -145,6 +168,8 @@ def _eval(args: argparse.Namespace) -> None:
         value = average[column]
         print(f"{column:28s} {value:6.3f}   target {target:<5}  {verdict(value, target, lower)}")
     print(f"{'identity_switches':28s} {average['identity_switches']:6.1f}   per play")
+    print(f"{'numbers_named':28s} {average['numbers_named']:6.3f}   of player-moments")
+    print(f"{'numbers_right':28s} {average['numbers_right']:6.3f}   of those")
     name = "custom" if args.plays else args.split
     OUTPUTS.mkdir(exist_ok=True)
     target = OUTPUTS / f"eval_{name}_{args.view}.json"

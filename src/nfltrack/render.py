@@ -131,7 +131,8 @@ def play_frames(
 ) -> Iterator[np.ndarray]:
     """The clip with boxes on top, and the 2D field underneath, for each frame.
 
-    The camera flown over the field is left out, and only players get a number and speed.
+    The camera flown over the field is left out. Only players get a speed, and a jersey
+    number if it could be read.
     """
     tracks = tracks[tracks["team"] != "camera"]
     width = 1280
@@ -147,9 +148,11 @@ def play_frames(
             b = (round(row.x2 * ratio), round(row.y2 * ratio))
             cv2.rectangle(top, a, b, TEAM_COLOURS.get(row.team, UNKNOWN), 1, cv2.LINE_AA)
             player = row.team in ("light", "dark")
-            label, speed = (str(row.track_id), row.speed_mph) if player else ("", None)
+            label, speed = (f"{row.number}" if row.number >= 0 else "", row.speed_mph)
+            if not player:
+                label, speed = "", None
             dots.append(Dot(row.x, row.y, label, speed, row.team))
-        caption = f"{title}   {number / fps:4.1f} s   dots: track number, mph"
+        caption = f"{title}   {number / fps:4.1f} s   dots: jersey number, mph"
         bottom = draw_field(dots, scale, caption)
         both = np.vstack([top, bottom])
         yield both[: both.shape[0] // 2 * 2, : both.shape[1] // 2 * 2]  # H.264 needs even sizes.

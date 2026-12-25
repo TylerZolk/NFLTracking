@@ -133,6 +133,17 @@ def test_wrong_team_and_dropped_players_are_counted():
     assert report.players_dropped == pytest.approx(0.1)
 
 
+def test_jersey_numbers_are_scored_only_where_given():
+    truth, prediction = sorted_play()
+    truth["jersey"] = truth["player_id"].str[1:].astype(int)
+    prediction["number"] = prediction["track_id"].str[1:].astype(int)
+    prediction.loc[prediction["track_id"].isin(["P0", "P1"]), "number"] = -1
+    prediction.loc[prediction["track_id"] == "P2", "number"] = 77
+    report = evaluate_people(truth, prediction)
+    assert report.numbers_named == pytest.approx(0.8)
+    assert report.numbers_right == pytest.approx(7 / 8)
+
+
 def test_officials_are_matched_by_box():
     truth, prediction = sorted_play()
     box = {"x1": 0, "y1": 0, "x2": 10, "y2": 20}

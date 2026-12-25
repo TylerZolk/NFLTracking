@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from nfltrack import appearance, field, teams, track
-from nfltrack.calibrate import FieldMap, Lens, follow, start, whiteness
+from nfltrack.calibrate import FieldMap, Lens, camera_motion, follow, start, whiteness
 from nfltrack.data import DATA, clip_path, truth
 from nfltrack.evaluate import (
     Alignment,
@@ -23,6 +23,10 @@ from nfltrack.evaluate import (
 )
 
 STRIDE = 2  # Use every second frame: 30 a second is plenty at football speeds.
+CLOSE_VIEWS = ("Endzone", "Sideline")
+CLOSE_STRIDE = 6  # Ten looks a second at each jersey number is plenty.
+OUT_OF_STEP = 0.8  # Seconds the closer views may be ahead of or behind the wide one.
+SEEN = 0.35  # Detections in the closer views are large and clear, so doubtful ones can go.
 CLICKS = Path(__file__).resolve().parents[2] / "configs" / "calibration"
 CACHE = DATA / "cache"
 
@@ -161,13 +165,126 @@ def looks(play: str, view: str = "All29", redo: bool = False) -> pd.DataFrame:
 
 
 def tracks(play: str, view: str = "All29", **settings) -> pd.DataFrame:
-    """Smoothed position, speed and team for every tracked person."""
+    """Smoothed position, speed, team and jersey number for every tracked person.
+
+    The number is -1 where nobody could read it. It comes from the closer views, if there
+    are any.
+    """
     maps, _ = field_maps(play, view)
     spf = seconds_per_frame(clip_path(play, view))
     linked = track.link(detections(play, view), maps, spf, **settings)
     people = teams.sort_people(linked.join(looks(play, view), on="detection"))
-    people = people.drop(columns=["detection", *appearance.KINDS, *appearance.COLOURS])
-    return track.finish(track.rejoin(people))
+    people = people.drop(columns=[*appearance.KINDS, *appearance.COLOURS])
+    people = track.rejoin(people).assign(number=-1)
+    smooth = track.finish(people)
+    closer = closer_views(play, view)
+    if closer and len(smooth):
+        from nfltrack import jerseys
+
+        looked = readings(play, smooth, closer)
+        named = jerseys.untangle(smooth, looked).set_index("detection")
+        # Smooth again from the measured positions, now that some tracks have changed hands.
+        people = people[people["detection"].isin(named.index)]
+        people = people.assign(
+            track_id=people["detection"].map(named["track_id"]),
+            number=people["detection"].map(named["number"]),
+        )
+        smooth = track.finish(people)
+    return smooth.drop(columns="detection")
+
+
+def closer_views(play: str, view: str = "All29") -> list[str]:
+    """The closer views we have of a play, if it is being tracked in the wide one."""
+    return [v for v in CLOSE_VIEWS if view == "All29" and clip_path(play, v).exists()]
+
+
+def close_people(play: str, view: str, redo: bool = False) -> tuple[pd.DataFrame, dict, tuple]:
+    """Everyone seen in a closer view and what their jersey may say, camera motion, and size.
+
+    The motion takes pixels from one used frame to the next.
+    """
+    saved, moves = CACHE / f"{play}_{view}_people.parquet", CACHE / f"{play}_{view}_motion.npz"
+    path = clip_path(play, view)
+    if redo or not saved.exists() or not moves.exists():
+        from nfltrack.detect import Detector
+        from nfltrack.jerseys import NUMBERS, Reader
+
+        detector, reader = Detector(), Reader()
+        parts, motion, before, lens, total = [], {}, None, None, np.eye(3)
+        for number, image in read_frames(path):
+            height, width = image.shape[:2]
+            lens = Lens(0.0, width, height)
+            grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            half = cv2.resize(grey, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            if before is not None:
+                total = camera_motion(before, half, lens) @ total
+            before = half
+            if number % CLOSE_STRIDE:
+                continue
+            motion[number], total = total, np.eye(3)
+            whole = (0, 0, width, height)
+            found = detector(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), whole)
+            found = found[found.confidence > SEEN]
+            chances = pd.DataFrame(reader(image, found.xyxy), columns=NUMBERS, dtype=np.float32)
+            boxes = pd.DataFrame(found.xyxy, columns=appearance.BOX)
+            parts.append(pd.concat([boxes, chances], axis=1).assign(frame=number))
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        pd.concat(parts, ignore_index=True).to_parquet(saved)
+        np.savez(moves, frames=list(motion), h=list(motion.values()), size=(width, height))
+    z = np.load(moves)
+    motion = dict(zip(z["frames"].tolist(), z["h"], strict=True))
+    return pd.read_parquet(saved), motion, tuple(z["size"].tolist())
+
+
+def readings(play: str, people: pd.DataFrame, views: list[str]) -> pd.DataFrame:
+    """Every look at a tracked player's jersey in the closer views.
+
+    Has track_id, team, the frame of the wide view that `people` comes from, and NUMBERS.
+    """
+    from nfltrack import closeup
+    from nfltrack.jerseys import NUMBERS
+
+    playing = people[people["team"].isin(["light", "dark", "official"])]
+    playing = playing[playing["y"].between(1, field.WIDTH - 1)]
+    by_frame = dict(tuple(playing.groupby("frame")))
+    spots = {n: g[["x", "y"]].to_numpy(float) for n, g in by_frame.items()}
+    seen, boxes, matches = {}, {}, {}
+
+    def shifted(late: int) -> dict[int, np.ndarray]:
+        return {n - late: s for n, s in spots.items()}
+
+    def place(late: int) -> None:
+        for view in views:
+            seen[view], motion, size = close_people(play, view)
+            groups = seen[view].groupby("frame")
+            boxes[view] = {n: g[appearance.BOX].to_numpy(float) for n, g in groups}
+            matches[view] = closeup.place(shifted(late), boxes[view], motion, view, size)
+
+    # The wide view is not always in step with the closer two, which share a clock. Find the
+    # lag that suits both, and place the cameras again if it matters.
+    late = 0
+    place(late)
+    reach = round(OUT_OF_STEP / seconds_per_frame(clip_path(play, views[0]))) // STRIDE * STRIDE
+    choices = sorted(range(-reach, reach + 1, 2 * STRIDE), key=abs)
+    for _ in range(3):
+        moved = shifted(late)
+        each = [closeup.lag_scores(moved, boxes[v], matches[v], choices) for v in views]
+        more = choices[int(np.sum(each, axis=0).argmax())]
+        if abs(more) <= 2 * STRIDE:
+            break
+        late += more
+        place(late)
+
+    parts = [pd.DataFrame(columns=["track_id", "team", "frame", *NUMBERS])]
+    for view in views:
+        where = seen[view].groupby("frame").indices
+        for n, match in matches[view].items():
+            if match.ok:
+                person, box = match.pairs[:, 0], match.pairs[:, 1]
+                who = by_frame[n + late].iloc[person][["track_id", "team", "frame"]]
+                chances = seen[view].iloc[where[n][box]][NUMBERS]
+                parts.append(who.reset_index(drop=True).join(chances.reset_index(drop=True)))
+    return pd.concat(parts[1:] or parts, ignore_index=True)
 
 
 def visible_truth(play: str, maps: dict[int, FieldMap], how: Alignment, spf: float):

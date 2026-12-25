@@ -6,14 +6,17 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "kaggle",
+    "nltk>=3.10.4",
     "numpy",
     "opencv-python",
     "pandas",
     "pyarrow",
+    "pytorch-lightning>=2.6.6",
     "pyyaml",
     "rfdetr",
     "scipy",
     "supervision",
+    "timm>=1.0.32",
     "torch",
     "torchvision",
     "trackers",
