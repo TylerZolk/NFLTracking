@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from nfltrack.cli import compare, main, summarise
+from nfltrack.cli import compare, main, summarise, verdict
 
 GOOD = {
     "median_position_error_yd": 0.4,
@@ -41,6 +41,12 @@ def test_a_play_that_stops_working_is_flagged():
 def test_measures_missing_from_an_old_baseline_are_skipped():
     new = result(a={"team_accuracy": 0.9, "officials_caught": float("nan")})
     assert compare(result(a={}), new) == []
+
+
+def test_a_missing_measurement_is_not_a_missed_target():
+    assert verdict(float("nan"), 0.9, False) == "not measured"
+    assert verdict(0.93, 0.95, False) == "MISSED"
+    assert verdict(0.01, 0.02, True) == "met"
 
 
 def test_unknown_command_is_refused():

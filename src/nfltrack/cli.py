@@ -80,6 +80,12 @@ def summarise(table: pd.DataFrame) -> dict:
     return {c: float(table[c].mean()) for c in columns}
 
 
+def verdict(value: float, target: float, lower_is_better: bool) -> str:
+    if np.isnan(value):
+        return "not measured"
+    return "met" if (value <= target if lower_is_better else value >= target) else "MISSED"
+
+
 def compare(before: dict, after: dict) -> list[str]:
     """Changes big enough to matter, overall and per play, with the worse ones marked."""
     lines = []
@@ -137,8 +143,7 @@ def _eval(args: argparse.Namespace) -> None:
     print()
     for column, (target, lower) in TARGETS.items():
         value = average[column]
-        met = value <= target if lower else value >= target
-        print(f"{column:28s} {value:6.2f}   target {target:<5}  {'met' if met else 'MISSED'}")
+        print(f"{column:28s} {value:6.3f}   target {target:<5}  {verdict(value, target, lower)}")
     print(f"{'identity_switches':28s} {average['identity_switches']:6.1f}   per play")
     name = "custom" if args.plays else args.split
     OUTPUTS.mkdir(exist_ok=True)
