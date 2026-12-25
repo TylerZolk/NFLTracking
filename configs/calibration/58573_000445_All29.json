@@ -1,0 +1,41 @@
+{
+ "frame": 300,
+ "clicks": [
+  {
+   "x": 110.0,
+   "row": "sideline_far",
+   "u": 1443,
+   "v": 148
+  },
+  {
+   "x": 85.0,
+   "row": "sideline_far",
+   "u": 847,
+   "v": 183
+  },
+  {
+   "x": 60.0,
+   "row": "sideline_far",
+   "u": 212,
+   "v": 211
+  },
+  {
+   "x": 60.0,
+   "row": "sideline_near",
+   "u": 172,
+   "v": 977
+  },
+  {
+   "x": 85.0,
+   "row": "sideline_near",
+   "u": 1096,
+   "v": 898
+  },
+  {
+   "x": 105.0,
+   "row": "sideline_near",
+   "u": 1792,
+   "v": 850
+  }
+ ]
+}
