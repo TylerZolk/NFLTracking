@@ -34,6 +34,8 @@ TARGETS = {  # Column: (target, whether lower is better)
     "team_accuracy": (0.95, False),
     "players_dropped": (0.02, True),
     "officials_caught": (0.90, False),
+    "identity_switches": (12.0, True),
+    "numbers_right": (0.90, False),
 }
 
 
@@ -93,8 +95,14 @@ def verdict(value: float, target: float, lower_is_better: bool) -> str:
 def compare(before: dict, after: dict) -> list[str]:
     """Changes big enough to matter, overall and per play, with the worse ones marked."""
     lines = []
-    old = {"AVERAGE": before["average"], **{p["play"]: p for p in before["plays"]}}
-    new = {"AVERAGE": after["average"], **{p["play"]: p for p in after["plays"]}}
+    old = {p["play"]: p for p in before["plays"]}
+    new = {p["play"]: p for p in after["plays"]}
+    # Averages over different plays say nothing about the code, so use the ones in both.
+    shared = [p for p in new if p in old]
+    if shared:
+        old, new = (
+            {"AVERAGE": summarise(pd.DataFrame([t[p] for p in shared])), **t} for t in (old, new)
+        )
     for name in [n for n in old if n not in new]:
         lines.append(f"WORSE   {name}: scored before, now missing or failed")
     for name in [n for n in new if n not in old]:
@@ -167,9 +175,7 @@ def _eval(args: argparse.Namespace) -> None:
     for column, (target, lower) in TARGETS.items():
         value = average[column]
         print(f"{column:28s} {value:6.3f}   target {target:<5}  {verdict(value, target, lower)}")
-    print(f"{'identity_switches':28s} {average['identity_switches']:6.1f}   per play")
     print(f"{'numbers_named':28s} {average['numbers_named']:6.3f}   of player-moments")
-    print(f"{'numbers_right':28s} {average['numbers_right']:6.3f}   of those")
     name = "custom" if args.plays else args.split
     OUTPUTS.mkdir(exist_ok=True)
     target = OUTPUTS / f"eval_{name}_{args.view}.json"

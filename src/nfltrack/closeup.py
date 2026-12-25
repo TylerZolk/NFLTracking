@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+import cv2
 import numpy as np
+import supervision as sv
 import torch
 from scipy.optimize import least_squares, linear_sum_assignment
+from trackers import BoTSORTTracker
 
 from nfltrack import field
 
@@ -43,6 +46,9 @@ KEEP = 0.12  # Head start for carrying on from the frame before over searching a
 CROWD = 8  # Pairs a fresh search needs to overrule that. A handful can line up by luck.
 EASY = 0.7  # Carried-on fits this good are not worth checking against a fresh search.
 GOOD = 0.5  # Fits scoring below this are not trusted.
+AROUND = 60  # Video frames either side, when deciding who is who over about two seconds.
+FITS = 0.5  # Body heights a person may be from their box, on average over that time.
+WRONG_SIZE = 0.5  # How much a box of the wrong height counts, against one in the wrong place.
 
 
 @dataclass(frozen=True)
@@ -337,3 +343,85 @@ def lag_scores(
 
 def _score(match: Match) -> float:
     return match.score
+
+
+def follow(
+    boxes: dict[int, np.ndarray], motion: dict[int, np.ndarray], size: tuple[int, int], rate: float
+) -> dict[int, np.ndarray]:
+    """Track people inside a closer view: an id for every box, or -1. `rate` is in frames a second.
+
+    It is much easier to see who is who here than in the wide view, for as long as they stay
+    in the picture.
+    """
+    tracker = BoTSORTTracker(
+        frame_rate=rate,
+        lost_track_buffer=15,
+        track_activation_threshold=0.5,
+        high_conf_det_threshold=0.5,
+        minimum_consecutive_frames=1,
+        minimum_iou_threshold_first_assoc=0.3,
+        minimum_iou_threshold_second_assoc=0.5,
+        enable_cmc=False,  # The camera motion is known already.
+    )
+    u, v = np.meshgrid(np.linspace(0, size[0], 9), np.linspace(0, size[1], 6))
+    grid = np.column_stack([u.ravel(), v.ravel()])
+    out = {}
+    for n in sorted(motion):
+        now = boxes.get(n, np.empty((0, 4)))
+        affine, _ = cv2.estimateAffine2D(grid, field.project(motion[n], grid), method=cv2.LMEDS)
+        found = sv.Detections(
+            xyxy=now.astype(np.float32),
+            confidence=np.full(len(now), 0.9, np.float32),
+            class_id=np.zeros(len(now), int),
+            data={"box": np.arange(len(now))},
+        )
+        seen = tracker.update(found, cmc_transform=np.eye(2, 3) if affine is None else affine)
+        out[n] = np.full(len(now), -1)
+        if len(now):
+            out[n][seen.data["box"]] = seen.tracker_id
+    return out
+
+
+def pair_over_time(
+    people: dict[int, np.ndarray],
+    pieces: dict[int, np.ndarray],
+    boxes: dict[int, np.ndarray],
+    followed: dict[int, np.ndarray],
+    matches: dict[int, Match],
+) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """Which box is whose, judged over about two seconds instead of one picture at a time.
+
+    `pieces` says which piece of track each of `people` is from, and `followed` is from
+    `follow`. Returns the pairs for each frame, as in `Match`, and for each pair how much
+    better it fits than any other for that person or that box, in body heights.
+    """
+    off, history = {}, {}
+    for n in sorted(matches):
+        if not matches[n].ok or n not in people:
+            continue
+        spots, height = matches[n].camera.to_image(people[n])
+        tall = boxes[n][:, 3] - boxes[n][:, 1]
+        stray = np.linalg.norm(spots[:, None] - _feet(boxes[n])[None], axis=2) / height[:, None]
+        off[n] = np.hypot(stray, WRONG_SIZE * np.log(height[:, None] / tall[None]))
+        for i, j in zip(*np.nonzero(off[n] < 2.0), strict=True):
+            if followed[n][j] >= 0:
+                key = (pieces[n][i], followed[n][j])
+                history.setdefault(key, []).append((n, off[n][i, j]))
+    history = {k: np.array(v) for k, v in history.items()}
+    out = {}
+    for n, now in off.items():
+        typical = np.full(now.shape, 9.0)
+        for i, j in zip(*np.nonzero(now < 1.2), strict=True):
+            near = np.array([now[i, j]])
+            if followed[n][j] >= 0:
+                past = history[pieces[n][i], followed[n][j]]
+                near = past[np.abs(past[:, 0] - n) <= AROUND, 1]
+            typical[i, j] = (near.sum() + FITS) / (len(near) + 1)  # Doubt pairs seldom seen.
+        i, j = linear_sum_assignment(np.minimum(typical, 1.5 * FITS))
+        fits = typical[i, j] < FITS
+        i, j = i[fits], j[fits]
+        rest = typical.copy()
+        rest[i, j] = 9.0
+        margin = np.minimum(rest[i].min(axis=1), rest[:, j].min(axis=0)) - typical[i, j]
+        out[n] = np.column_stack([i, j]), margin
+    return out

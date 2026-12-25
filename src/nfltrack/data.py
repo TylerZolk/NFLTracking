@@ -43,6 +43,11 @@ def _tracking() -> pd.DataFrame:
     return pd.read_csv(DATA / "tables" / "train_player_tracking.csv.zip")
 
 
+def start_time(play: str) -> pd.Timestamp:
+    """When the clip was filmed."""
+    return _metadata().loc[play].start_time
+
+
 def snap_seconds(play: str) -> float:
     row = _metadata().loc[play]
     return (row.snap_time - row.start_time).total_seconds()

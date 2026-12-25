@@ -38,6 +38,11 @@ def test_a_play_that_stops_working_is_flagged():
     ]
 
 
+def test_new_plays_do_not_move_the_average():
+    lines = compare(result(a={}), result(a={}, hard={"coverage": 0.3}))
+    assert lines == ["new     hard: was not scored before"]
+
+
 def test_measures_missing_from_an_old_baseline_are_skipped():
     new = result(a={"team_accuracy": 0.9, "officials_caught": float("nan")})
     assert compare(result(a={}), new) == []

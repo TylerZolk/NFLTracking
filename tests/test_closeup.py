@@ -2,7 +2,20 @@ import numpy as np
 import pytest
 
 from nfltrack import field
-from nfltrack.closeup import FIXED, PLACES, TALL, Camera, fit, lag_scores, place, search, turned
+from nfltrack.closeup import (
+    FIXED,
+    PLACES,
+    TALL,
+    Camera,
+    Match,
+    fit,
+    follow,
+    lag_scores,
+    pair_over_time,
+    place,
+    search,
+    turned,
+)
 
 SIZE = (1280, 720)
 END = Camera(160.0, 26.0, 34.0, np.pi, 0.33, np.log(4200.0), 0.0, *SIZE)
@@ -116,3 +129,48 @@ def test_a_fixed_camera_stays_put():
     spots = crowd()
     match = fit(END, spots, boxes_for(END, spots), FIXED)
     assert np.abs(match.camera.values[:3] - END.values[:3]).max() < 2
+
+
+def box(x: float, y: float, tall: float = 90.0) -> list[float]:
+    return [x - tall / 5, y - tall, x + tall / 5, y]
+
+
+def test_follows_people_while_the_camera_pans():
+    pan = np.array([[1, 0, -60.0], [0, 1, 0], [0, 0, 1]])
+    frames = range(0, 120, 6)
+    boxes = {n: np.array([box(1100 - 10 * n, 400), box(1300 - 10 * n, 420)]) for n in frames}
+    boxes[60] = boxes[60][::-1]  # The detector may list them in any order.
+    found = follow(boxes, dict.fromkeys(frames, pan), SIZE, 10)
+    first, second = found[6]
+    assert first != second and min(first, second) >= 0
+    assert found[60].tolist() == [second, first]
+    assert all(found[n].tolist() == [first, second] for n in frames if n not in (0, 60))
+
+
+def test_nobody_in_the_picture_is_fine():
+    found = follow({6: np.array([box(300, 400)])}, dict.fromkeys((0, 6, 12), np.eye(3)), SIZE, 10)
+    assert [len(found[n]) for n in (0, 6, 12)] == [0, 1, 0]
+
+
+def test_pairing_over_time_is_not_fooled_by_one_bad_moment():
+    # Two players stand one behind the other. For one frame, each is nearer the other's box.
+    spots = np.array([[60.0, 26.0], [58.5, 26.0]])
+    feet, tall = END.to_image(spots)
+    right = np.array([box(*f, t) for f, t in zip(feet, tall, strict=True)])
+    frames = range(0, 126, 6)
+    boxes = dict.fromkeys(frames, right) | {60: right[::-1]}
+    matches = {n: Match(END, 0.9, np.empty((0, 2), int)) for n in frames}
+    people, pieces = dict.fromkeys(frames, spots), dict.fromkeys(frames, np.array([7, 8]))
+    followed = dict.fromkeys(frames, np.array([1, 2]))
+    out = pair_over_time(people, pieces, boxes, followed, matches)
+    assert all(pairs.tolist() == [[0, 0], [1, 1]] for pairs, _ in out.values())
+    assert min(margin.min() for _, margin in out.values()) > 0
+    # If the people in the picture cannot be followed, each moment stands alone.
+    lost = pair_over_time(people, pieces, boxes, dict.fromkeys(frames, np.array([-1, -1])), matches)
+    assert lost[60][0].tolist() == [[0, 1], [1, 0]]
+
+
+def test_no_pairs_where_the_camera_is_unknown():
+    spots = np.array([[60.0, 26.0]])
+    poor = {0: Match(END, 0.1, np.empty((0, 2), int))}
+    assert pair_over_time({0: spots}, {0: np.array([1])}, {0: spots}, {0: [1]}, poor) == {}

@@ -33,6 +33,7 @@ class Dot:
     label: str = ""
     speed_mph: float | None = None
     team: str | None = None
+    hidden: bool = False  # Drawn as a ring, because the position is a guess.
 
 
 def to_pixels(x: float, y: float, scale: float) -> tuple[int, int]:
@@ -88,13 +89,15 @@ def draw_field(dots: Iterable[Dot], scale: float = 10.0, caption: str = "") -> n
     radius = max(3, round(scale * 0.75))
     for dot in dots:
         centre = to_pixels(dot.x, dot.y, scale)
-        cv2.circle(image, centre, radius, TEAM_COLOURS.get(dot.team, UNKNOWN), -1, cv2.LINE_AA)
-        cv2.circle(image, centre, radius, (25, 25, 25), 1, cv2.LINE_AA)
+        colour = TEAM_COLOURS.get(dot.team, UNKNOWN)
+        cv2.circle(image, centre, radius, colour, 2 if dot.hidden else -1, cv2.LINE_AA)
+        if not dot.hidden:
+            cv2.circle(image, centre, radius, (25, 25, 25), 1, cv2.LINE_AA)
         if dot.label:
             size = scale / 28
             (w, h), _ = cv2.getTextSize(dot.label, FONT, size, 1)
             origin = (centre[0] - w // 2, centre[1] + h // 2)
-            ink = TEXT if dot.team == "dark" else (20, 20, 20)
+            ink = TEXT if dot.team == "dark" or dot.hidden else (20, 20, 20)
             cv2.putText(image, dot.label, origin, FONT, size, ink, 1, cv2.LINE_AA)
         if dot.speed_mph is not None:
             origin = (centre[0] + radius + 2, centre[1] - radius // 2)
@@ -132,7 +135,7 @@ def play_frames(
     """The clip with boxes on top, and the 2D field underneath, for each frame.
 
     The camera flown over the field is left out. Only players get a speed, and a jersey
-    number if it could be read.
+    number if it could be read. Players hidden for a moment are drawn as rings.
     """
     tracks = tracks[tracks["team"] != "camera"]
     width = 1280
@@ -144,14 +147,15 @@ def play_frames(
         top = cv2.resize(image, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
         dots = []
         for row in now.itertuples():
-            a = (round(row.x1 * ratio), round(row.y1 * ratio))
-            b = (round(row.x2 * ratio), round(row.y2 * ratio))
-            cv2.rectangle(top, a, b, TEAM_COLOURS.get(row.team, UNKNOWN), 1, cv2.LINE_AA)
+            if not row.hidden:
+                a = (round(row.x1 * ratio), round(row.y1 * ratio))
+                b = (round(row.x2 * ratio), round(row.y2 * ratio))
+                cv2.rectangle(top, a, b, TEAM_COLOURS.get(row.team, UNKNOWN), 1, cv2.LINE_AA)
             player = row.team in ("light", "dark")
             label, speed = (f"{row.number}" if row.number >= 0 else "", row.speed_mph)
             if not player:
                 label, speed = "", None
-            dots.append(Dot(row.x, row.y, label, speed, row.team))
+            dots.append(Dot(row.x, row.y, label, speed, row.team, row.hidden))
         caption = f"{title}   {number / fps:4.1f} s   dots: jersey number, mph"
         bottom = draw_field(dots, scale, caption)
         both = np.vstack([top, bottom])

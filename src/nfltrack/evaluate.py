@@ -245,7 +245,8 @@ def evaluate_people(
 def _officials_caught(prediction: pd.DataFrame, labels: pd.DataFrame | None) -> float:
     if labels is None:
         return float("nan")
-    by_frame = dict(tuple(prediction.groupby("frame")))
+    # Guesses for hidden players have no box.
+    by_frame = dict(tuple(prediction.dropna(subset=["x1"]).groupby("frame")))
     caught, total = 0, 0
     for row in labels[labels["kind"] == "official"].itertuples():
         now = by_frame.get(row.frame)

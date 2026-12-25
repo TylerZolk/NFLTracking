@@ -157,5 +157,7 @@ def test_officials_are_matched_by_box():
             {"frame": 0, "kind": "player", **box, "x1": 500, "x2": 510},
         ]
     )
-    report = evaluate_people(truth, pd.concat([prediction, found, missed]), labels)
+    # A player whose position was guessed has no box, and must not get in the way.
+    guess = prediction.iloc[:1].assign(track_id="P0", x1=np.nan, y1=np.nan, x2=np.nan, y2=np.nan)
+    report = evaluate_people(truth, pd.concat([prediction, found, missed, guess]), labels)
     assert report.officials_caught == 0.5

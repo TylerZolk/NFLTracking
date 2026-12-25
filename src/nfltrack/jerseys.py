@@ -1,4 +1,4 @@
-"""Read jersey numbers in the closer views, and let each track vote on its own.
+"""Read jersey numbers in the closer views, and turn each look into votes.
 
 One picture is rarely enough: most show a shoulder, a blocker or a blur. The reader says how
 sure it is, though, and over a whole play the few clear looks outweigh the rest.
@@ -26,12 +26,15 @@ PATCHES = (
 NUMBERS = [f"n{k}" for k in range(100)]
 BATCH = 96
 FAINT = 0.3  # Readings less likely than this are noise, and there are a lot of them.
-ENOUGH = 0.5  # Votes a number needs, where one perfectly clear look is worth 1.
-MAJORITY = 0.5  # Share of a track's votes it needs.
-CLOSE = 2.5  # Yards between two players for the tracker to have mixed them up.
-GAIN = 2.0  # Votes that must fall into line before a track is changed.
-OVERLAP = 0.3  # Seconds two pieces of one player may overlap.
-SPRINT = 11.0  # Yards a second. Nobody covers ground faster than this.
+ENOUGH = 0.5  # Votes a number needs to be considered, where one perfectly clear look is worth 1.
+# A lone digit is often half of a number seen from the side, so it counts for less.
+LONE = {"Endzone": 0.7, "Sideline": 0.35}
+HALF = 0.5  # What a lone digit is worth to the numbers that contain it.
+# To be shown, a number must beat the next best by this many votes. On the development plays
+# that makes 90% of them right. Showing every guess would name more players, but 85% right.
+LEAD = 1.5
+CLEAR_MATCH = 0.35  # Body heights by which a look must fit its player better than anyone else.
+_CONTAINS = np.array([[k > 9 and d in divmod(k, 10) for k in range(100)] for d in range(10)], float)
 
 
 def patch(image: np.ndarray, box: np.ndarray, part: tuple) -> np.ndarray:
@@ -88,98 +91,17 @@ class Reader:
 
 
 def votes(looks: pd.DataFrame) -> np.ndarray:
-    """What each look is worth to each number. Squared, so a clear look outweighs many guesses."""
-    chances = looks[NUMBERS].to_numpy(float)
-    return np.where(chances > FAINT, chances, 0.0) ** 2
+    """What each look is worth to each number.
 
-
-def untangle(people: pd.DataFrame, looks: pd.DataFrame) -> pd.DataFrame:
-    """Use the numbers to undo swaps between teammates, which their colours cannot show.
-
-    `people` has one row per person per frame: frame, t, track_id, team, x, y. `looks` has
-    frame, track_id and NUMBERS. Returns `people` with track_id corrected and a `number`
-    column, which is -1 where it is not known.
+    Squared, so a clear look outweighs many guesses. `margin` says how clear it is whose
+    jersey this is: the number of someone standing behind must not count.
     """
-    people = people.reset_index(drop=True)
-    track = people["track_id"].to_numpy().copy()
-    frame, t = people["frame"].to_numpy(), people["t"].to_numpy(float)
-    spot = people[["x", "y"]].to_numpy(float)
-    team = people["team"].to_numpy()
-    worth = np.zeros((len(people), 100))
-    if len(looks):
-        place = people.reset_index().set_index(["frame", "track_id"])["index"]
-        rows = place.reindex(pd.MultiIndex.from_frame(looks[["frame", "track_id"]])).to_numpy()
-        known = ~np.isnan(rows)
-        np.add.at(worth, rows[known].astype(int), votes(looks)[known])
-
-    def members() -> dict:
-        return {
-            k: r[np.argsort(frame[r])] for k, r in pd.Series(track).groupby(track).indices.items()
-        }
-
-    for _ in range(100):  # Each round makes the one change that helps most.
-        rows = members()
-        # Votes for each number up to each moment, so any split can be judged at once.
-        sofar = {k: np.cumsum(worth[r], axis=0) for k, r in rows.items()}
-        voted = [k for k in rows if sofar[k][-1].max() > 0]
-        best, change = GAIN, None
-        for a in voted:
-            whole = sofar[a][-1]
-            alone = sofar[a].max(1) + (whole - sofar[a]).max(1) - whole.max()
-            k = int(alone.argmax())
-            # A cut leaves a loose end, so a swap that helps as much is the better story.
-            if alone[k] - GAIN / 2 > best:
-                best, change = alone[k] - GAIN / 2, (a, None, frame[rows[a][k]])
-            for b in rows:
-                if b == a or team[rows[b][0]] != team[rows[a][0]] or (b in voted and b < a):
-                    continue
-                _, i, j = np.intersect1d(frame[rows[a]], frame[rows[b]], return_indices=True)
-                near = np.linalg.norm(spot[rows[a][i]] - spot[rows[b][j]], axis=1) < CLOSE
-                if not near.any():
-                    continue
-                i, j = i[near], j[near]
-                a1, b1 = sofar[a][i], sofar[b][j]
-                a2, b2 = whole - a1, sofar[b][-1] - b1
-                gain = (a1 + b2).max(1) + (b1 + a2).max(1) - whole.max() - sofar[b][-1].max()
-                if gain.max() > best:
-                    # Many moments are equally good. Take the one where they were closest.
-                    good = np.flatnonzero(gain > gain.max() - 1e-9)
-                    apart = np.linalg.norm(spot[rows[a][i]] - spot[rows[b][j]], axis=1)
-                    k = good[apart[good].argmin()]
-                    best, change = gain.max(), (a, b, frame[rows[a][i[k]]])
-        if change is None:
-            break
-        a, b, when = change
-        tail_a = rows[a][frame[rows[a]] > when]
-        if b is None:
-            track[tail_a] = track.max() + 1
-        else:
-            tail_b = rows[b][frame[rows[b]] > when]
-            track[tail_a], track[tail_b] = b, a
-
-    # Name the tracks, then join the pieces that carry the same number for the same team.
-    rows, number = members(), np.full(len(people), -1)
-    total = {k: worth[r].sum(axis=0) for k, r in rows.items()}
-    kept: dict[tuple, list] = {}
-    for k in sorted(rows, key=lambda k: -total[k].max()):
-        r, most = rows[k], total[k].max()
-        if team[r[0]] not in ("light", "dark"):
-            continue
-        if most < ENOUGH or most < MAJORITY * total[k].sum():
-            continue
-        name = (team[r[0]], int(total[k].argmax()))
-        others = kept.setdefault(name, [])
-        if all(_can_follow(t, spot, r, o) for o in others):
-            others.append(r)
-            number[r] = name[1]
-            track[r] = track[others[0][0]]
-    return people.assign(track_id=track, number=number)
+    chances = looks[NUMBERS].to_numpy(float)
+    out = np.where(chances > FAINT, chances, 0.0) ** 2
+    out[:, :10] *= looks["view"].map(LONE).to_numpy(float)[:, None]
+    return out * np.clip(looks["margin"].to_numpy(float) / CLEAR_MATCH, 0, 1)[:, None]
 
 
-def _can_follow(t: np.ndarray, spot: np.ndarray, a: np.ndarray, b: np.ndarray) -> bool:
-    """Whether one player could have made both tracks, one after the other."""
-    if t[a[0]] > t[b[0]]:
-        a, b = b, a
-    gap = t[b[0]] - t[a[-1]]
-    away = np.linalg.norm(spot[b[0]] - spot[a[-1]])
-    return gap > -OVERLAP and away < 3 + SPRINT * max(gap, 0)
+def support(votes: np.ndarray) -> np.ndarray:
+    """Votes for each number, plus some of those for either of its digits alone."""
+    return votes + HALF * votes[:, :10] @ _CONTAINS

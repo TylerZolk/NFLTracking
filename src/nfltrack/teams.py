@@ -129,14 +129,11 @@ def _steadiest(evidence: np.ndarray, cost: float) -> np.ndarray:
     return path
 
 
-def sort_people(people: pd.DataFrame, switch_cost: float = SWITCH_COST) -> pd.DataFrame:
-    """Add a `team` column (one of GROUPS), cutting tracks that jump between groups.
+def evidence(people: pd.DataFrame) -> np.ndarray:
+    """Per row, log probability of each of GROUPS, counting hidden people for less.
 
     Needs the columns from `track.link`, plus COLOURS and a probability for each of KINDS.
     """
-    if people.empty:
-        return people.assign(team=pd.Series(dtype=object))
-    people = people.sort_values(["track_id", "t"], ignore_index=True)
     clear = clearness(people)
     shade = colour_evidence(people, clear)
     kind = np.log(people[list(KINDS)].to_numpy(float) + np.exp(WORST))
@@ -147,12 +144,23 @@ def sort_people(people: pd.DataFrame, switch_cost: float = SWITCH_COST) -> pd.Da
     kind[:, KINDS.index("other")] -= np.where(_inside(people), STRAY_COST, 0.0)
     # In the order of GROUPS. The camera and staff have no colours of their own to match, so
     # they are judged on kind alone.
-    evidence = np.column_stack([kind[:, :1] + shade[:, :2], kind[:, 1] + shade[:, 2], kind[:, 2:]])
-    evidence *= clear[:, None]
+    out = np.column_stack([kind[:, :1] + shade[:, :2], kind[:, 1] + shade[:, 2], kind[:, 2:]])
+    return out * clear[:, None]
+
+
+def sort_people(people: pd.DataFrame, switch_cost: float = SWITCH_COST) -> pd.DataFrame:
+    """Add a `team` column (one of GROUPS), cutting tracks that jump between groups.
+
+    Needs the same columns as `evidence`.
+    """
+    if people.empty:
+        return people.assign(team=pd.Series(dtype=object))
+    people = people.sort_values(["track_id", "t"], ignore_index=True)
+    likely = evidence(people)
     team, piece = np.empty(len(people), object), np.empty(len(people), int)
     pieces = 0
     for rows in people.groupby("track_id").indices.values():
-        path = _steadiest(evidence[rows], switch_cost)
+        path = _steadiest(likely[rows], switch_cost)
         team[rows] = np.array(GROUPS, object)[path]
         piece[rows] = pieces + np.concatenate([[0], np.cumsum(path[1:] != path[:-1])])
         pieces = piece[rows[-1]] + 1
