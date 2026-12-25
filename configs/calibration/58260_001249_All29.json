@@ -1,0 +1,35 @@
+{
+ "frame": 300,
+ "clicks": [
+  {
+   "x": 110,
+   "row": "sideline_far",
+   "u": 911,
+   "v": 247
+  },
+  {
+   "x": 110,
+   "row": "sideline_near",
+   "u": 1465,
+   "v": 853
+  },
+  {
+   "x": 80,
+   "row": "sideline_far",
+   "u": 203,
+   "v": 349
+  },
+  {
+   "x": 80,
+   "row": "sideline_near",
+   "u": 512,
+   "v": 1048
+  },
+  {
+   "x": 100,
+   "row": "sideline_near",
+   "u": 1160,
+   "v": 910
+  }
+ ]
+}

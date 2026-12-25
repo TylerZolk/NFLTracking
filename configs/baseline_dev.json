@@ -1,0 +1,93 @@
+{
+ "average": {
+  "median_position_error_yd": 0.4770675637058949,
+  "p90_position_error_yd": 1.0487043993912994,
+  "median_speed_error_mph": 0.4765430378850315,
+  "p90_speed_error_mph": 2.4149345509090083,
+  "coverage": 0.9456688866688866,
+  "identity_switches": 15.0,
+  "extra_tracks_per_moment": 8.17042738653341,
+  "visible_player_moments": 2868.8,
+  "map_error_px": 0.8836147186147187,
+  "map_ok": 1.0,
+  "shift_seconds": -0.036000000000000004
+ },
+ "plays": [
+  {
+   "play": "58260_001249",
+   "median_position_error_yd": 0.535557258856535,
+   "p90_position_error_yd": 0.9452973131842687,
+   "median_speed_error_mph": 0.46534327517086727,
+   "p90_speed_error_mph": 2.8615376078462953,
+   "coverage": 0.9506604506604507,
+   "identity_switches": 18,
+   "extra_tracks_per_moment": 13.940677966101696,
+   "visible_player_moments": 2574,
+   "map_error_px": 1.1097402597402604,
+   "map_ok": 1.0,
+   "shift_seconds": -0.07,
+   "rotated": true
+  },
+  {
+   "play": "58326_002516",
+   "median_position_error_yd": 0.5088559727316094,
+   "p90_position_error_yd": 1.0335473043970977,
+   "median_speed_error_mph": 0.5012516868741046,
+   "p90_speed_error_mph": 2.1987957621613017,
+   "coverage": 0.92,
+   "identity_switches": 25,
+   "extra_tracks_per_moment": 7.046666666666667,
+   "visible_player_moments": 3300,
+   "map_error_px": 0.6666666666666666,
+   "map_ok": 1.0,
+   "shift_seconds": -0.05,
+   "rotated": false
+  },
+  {
+   "play": "58399_000570",
+   "median_position_error_yd": 0.42776778196580134,
+   "p90_position_error_yd": 1.0430302716519524,
+   "median_speed_error_mph": 0.4514588002903515,
+   "p90_speed_error_mph": 2.083756844325077,
+   "coverage": 0.9857142857142858,
+   "identity_switches": 11,
+   "extra_tracks_per_moment": 6.735714285714286,
+   "visible_player_moments": 3080,
+   "map_error_px": 0.75,
+   "map_ok": 1.0,
+   "shift_seconds": 0.0,
+   "rotated": false
+  },
+  {
+   "play": "58518_003619",
+   "median_position_error_yd": 0.5954134538040714,
+   "p90_position_error_yd": 1.168801769376795,
+   "median_speed_error_mph": 0.482901138889095,
+   "p90_speed_error_mph": 2.6491973946444958,
+   "coverage": 0.9463203463203463,
+   "identity_switches": 7,
+   "extra_tracks_per_moment": 6.866666666666666,
+   "visible_player_moments": 2310,
+   "map_error_px": 0.8694444444444464,
+   "map_ok": 1.0,
+   "shift_seconds": -0.02,
+   "rotated": false
+  },
+  {
+   "play": "58582_003121",
+   "median_position_error_yd": 0.3177433511714575,
+   "p90_position_error_yd": 1.0528453383463834,
+   "median_speed_error_mph": 0.48176028820073946,
+   "p90_speed_error_mph": 2.281385145567871,
+   "coverage": 0.9256493506493506,
+   "identity_switches": 14,
+   "extra_tracks_per_moment": 6.26241134751773,
+   "visible_player_moments": 3080,
+   "map_error_px": 1.0222222222222208,
+   "map_ok": 1.0,
+   "shift_seconds": -0.04,
+   "rotated": false
+  }
+ ],
+ "failed": []
+}
