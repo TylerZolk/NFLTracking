@@ -1,7 +1,7 @@
 # NFLTracking
 
-Takes a football clip and shows every player moving on a 2D field with their speed and team,
-then scores the result against the NFL's own player tracking data.
+Takes a football clip and shows every player moving on a 2D field with their speed, team and
+jersey number, then scores the result against the NFL's own player tracking data.
 
 ## Results
 
@@ -15,7 +15,9 @@ all settings are frozen, and never used to choose settings. Nine could be proces
 | Visible players tracked | 89% | 85% or more |
 | Players on the right team | 93.5% | 95% or more (missed) |
 | Players mistaken for officials or staff | 0.3% | 2% or less |
-| Identity switches per play | 18.2 | none set |
+| Players given a jersey number | 68% | none set |
+| Of those, the right number | 80% | none set |
+| Identity switches per play | 18.3 | none set |
 
 Averages are over the nine processed plays. Errors cover matched players only: a player
 with no track within 3 yards counts against coverage instead. "Right team" means the two
@@ -30,9 +32,11 @@ by a model that has not seen it, but other settings were chosen on them.
 - **One of the ten test clips failed.** Smoke hid most of the field paint, and the tool
   refused to guess where the field was.
 - **Low cameras.** Coverage fell to 68% in one stadium, where players hide each other.
-- **Identities.** Tracks swap or restart about 18 times a play, mostly in crowds. Cutting
-  tracks that change jersey colour helped on the development plays (15.0 to 13.0) but not on
-  the test plays (16.7 to 18.2).
+- **Identities.** Tracks swap or restart about 18 times a play, mostly in crowds. Using jersey
+  colours and numbers to undo swaps cut this from 15.0 to 10.8 on the five development plays,
+  but not on the test plays, where it went from 16.7 to 18.3. Five plays were too few to tell.
+- **Numbers.** About half of all player-moments end up with the right number. Thin digits are
+  the hardest: a 1 can be read as a 7. Limiting answers to the team rosters is not done yet.
 - **Teams in a crowd.** The worst test play has 85% of players on the right team.
 - **The sidelines.** Coaches and substitutes at the edge can pass for players or officials.
 
@@ -51,7 +55,7 @@ Keep the repo out of OneDrive or any other synced folder.
 
 ```powershell
 uv run nfltrack calibrate 58582_003121   # click a few known field points, once per clip
-uv run nfltrack run 58582_003121         # video and CSV in outputs/
+uv run nfltrack run 58582_003121         # video and CSV in outputs/, downloads models once
 uv run nfltrack eval --split dev         # score against the NFL tracking
 ```
 
@@ -60,7 +64,8 @@ uv run nfltrack eval --split dev         # score against the NFL tracking
 Game video and tracking come from Kaggle's *1st and Future - Player Contact Detection*
 competition. You need your own Kaggle account and must accept the competition rules. No
 video or tracking data is stored in this repo. Files are expected in `C:/dev/nfl-data`, or
-wherever `NFLTRACK_DATA` points: clips in `clips/`, CSVs in `tables/`.
+wherever `NFLTRACK_DATA` points: clips in `clips/`, CSVs in `tables/`. Jersey numbers need the
+Endzone or Sideline clip of a play as well as the wide one (All29).
 
 ## How it works
 
@@ -74,6 +79,13 @@ wherever `NFLTRACK_DATA` points: clips in `clips/`, CSVs in `tables/`.
    spots officials, staff and the cable camera, learnt from hand labels in `configs/people`.
    The two teams are found from jersey colours in each clip, and called light and dark. A
    track that jumps from one team to the other is cut, and only same-team pieces are rejoined.
-5. **Measure speed** (`kinematics.py`). A Kalman smoother over the whole track.
-6. **Score** (`evaluate.py`). NFL tracking is only used here, never as an input. Scoring
+5. **Place the closer cameras** (`closeup.py`). Jerseys are too small to read in the wide view,
+   and the Endzone and Sideline views do not show enough paint to locate. So the people in the
+   wide view act as markers: the right camera position, direction and zoom is the one that
+   makes them land on the people in the closer picture. It needs no clicks.
+6. **Read the numbers** (`jerseys.py`). PARSeq reads each jersey about ten times a second and
+   the track votes, with clear looks counting most. Teammates who were mixed up are swapped
+   back when that makes the numbers agree.
+7. **Measure speed** (`kinematics.py`). A Kalman smoother over the whole track.
+8. **Score** (`evaluate.py`). NFL tracking is only used here, never as an input. Scoring
    also picks the field direction and one time offset per clip (up to 0.65 s seen).
