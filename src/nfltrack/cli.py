@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> None:
     ):
         sub = commands.add_parser(name, help=text)
         sub.add_argument("plays", nargs="*", help="play IDs; leave out to use --split")
-        sub.add_argument("--split", choices=("dev", "test"), default="dev")
+        sub.add_argument("--split", choices=("dev", "test", "test2"), default="dev")
         sub.add_argument("--view", choices=data.VIEWS[:2], default="All29")
         if name == "run":
             sub.add_argument("--no-video", action="store_true", help="only write the CSV")
