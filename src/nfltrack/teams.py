@@ -19,7 +19,7 @@ BRIGHTNESS = 0.5  # Shadows change brightness more than hue, so it counts for le
 CHUNK_SECONDS = 0.5
 EDGE_YARDS = 1.5  # Team colours are learnt from people at least this far inside the field.
 SURE = 0.8  # How certain an official must be to teach us how this game's officials look.
-STRAY_COST = 2.0  # Evidence against someone being staff when they are well inside the field.
+STRAY_COST = 3.0  # Evidence against someone being staff when they are well inside the field.
 WORST = -4.0  # Log probability floor, so no single frame can decide anything.
 # Evidence needed before a track is cut in two: about a quarter of a second of clear frames.
 SWITCH_COST = 25.0
@@ -140,12 +140,14 @@ def sort_people(people: pd.DataFrame, switch_cost: float = SWITCH_COST) -> pd.Da
     clear = clearness(people)
     shade = colour_evidence(people, clear)
     kind = np.log(people[list(KINDS)].to_numpy(float) + np.exp(WORST))
+    # There is only one camera, so in each frame only the likeliest candidate can be it.
+    camera = people.groupby("frame")["camera"]
+    kind[people["camera"] < camera.transform("max"), KINDS.index("camera")] = WORST
     # Coaches and substitutes are not allowed on the field during a play.
     kind[:, KINDS.index("other")] -= np.where(_inside(people), STRAY_COST, 0.0)
-    # In the order of GROUPS. This clip's colours say nothing about the camera or staff.
-    evidence = np.column_stack(
-        [kind[:, :1] + shade[:, :2], kind[:, 1] + shade[:, 2], kind[:, 2:] - np.log(3)]
-    )
+    # In the order of GROUPS. The camera and staff have no colours of their own to match, so
+    # they are judged on kind alone.
+    evidence = np.column_stack([kind[:, :1] + shade[:, :2], kind[:, 1] + shade[:, 2], kind[:, 2:]])
     evidence *= clear[:, None]
     team, piece = np.empty(len(people), object), np.empty(len(people), int)
     pieces = 0

@@ -66,6 +66,20 @@ def test_swapped_tracks_are_cut_and_put_back_together():
         assert np.ptp(g["t"]) > 3.5
 
 
+def test_the_cable_camera_is_not_a_player_when_the_classifier_leans_that_way():
+    camera = person(13, ["navy"], "camera", x=80.0).assign(player=0.38, camera=0.58)
+    out = sort_people(pd.concat([*crowd(), camera]))
+    assert out[out["x"] == 80.0]["team"].unique().tolist() == ["camera"]
+
+
+def test_only_one_person_can_be_the_camera():
+    camera = person(13, ["navy"], "camera", x=80.0)
+    crouching = person(14, ["navy"], "camera", x=90.0).assign(player=0.38, camera=0.58)
+    out = sort_people(pd.concat([*crowd(), camera, crouching]))
+    assert out[out["x"] == 80.0]["team"].unique().tolist() == ["camera"]
+    assert out[out["x"] == 90.0]["team"].unique().tolist() == ["dark"]
+
+
 def test_a_brief_flash_of_the_wrong_colour_does_not_cut_a_track():
     odd = person(13, ["white"], x=80.0)
     odd.loc[50:53, COLOURS] = np.array(LOOK["navy"], float)
