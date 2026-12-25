@@ -10,10 +10,17 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from nfltrack import field, track
+from nfltrack import appearance, field, teams, track
 from nfltrack.calibrate import FieldMap, Lens, follow, start, whiteness
 from nfltrack.data import DATA, clip_path, truth
-from nfltrack.evaluate import Alignment, Report, align, evaluate
+from nfltrack.evaluate import (
+    Alignment,
+    PeopleReport,
+    Report,
+    align,
+    evaluate,
+    evaluate_people,
+)
 
 STRIDE = 2  # Use every second frame: 30 a second is plenty at football speeds.
 CLICKS = Path(__file__).resolve().parents[2] / "configs" / "calibration"
@@ -107,12 +114,60 @@ def detections(play: str, view: str = "All29", redo: bool = False, detector=None
     return pd.read_parquet(saved)
 
 
+def _fresh(saved: Path, *sources: Path) -> bool:
+    """Whether a saved file exists and is newer than everything it was made from."""
+    return saved.exists() and all(saved.stat().st_mtime >= s.stat().st_mtime for s in sources)
+
+
+def kind_model(play: str, view: str = "All29", eyes=None) -> appearance.KindModel:
+    """Learn to spot officials from the hand labels, never using those of `play` itself."""
+    others = [p for p in appearance.labelled_plays() if p != play]
+    if not others:
+        raise FileNotFoundError(f"No hand labels in {appearance.PEOPLE}")
+    features, kinds = [], []
+    for other in others:
+        saved = CACHE / f"{other}_{view}_labels.npz"
+        if not _fresh(saved, appearance.PEOPLE / f"{other}.csv"):
+            table = appearance.labels(other)
+            eyes = eyes or appearance.Eyes()
+            seen, _ = appearance.describe(read_frames(clip_path(other, view)), table, eyes)
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(saved, features=seen, kinds=table["kind"].map(appearance.KINDS.index))
+        z = np.load(saved)
+        features.append(z["features"])
+        kinds.append(z["kinds"])
+    return appearance.fit_kinds(np.concatenate(features), np.concatenate(kinds))
+
+
+def looks(play: str, view: str = "All29", redo: bool = False) -> pd.DataFrame:
+    """Kind and colours of everyone detected on the field, indexed by row in `detections`."""
+    saved = CACHE / f"{play}_{view}_looks.parquet"
+    found, (maps, _) = detections(play, view), field_maps(play, view)
+    sources = [CACHE / f"{play}_{view}_{name}" for name in ("detections.parquet", "maps.npz")]
+    sources += [appearance.PEOPLE / f"{p}.csv" for p in appearance.labelled_plays()]
+    if redo or not _fresh(saved, *sources):
+        boxes, keep = found[appearance.BOX].to_numpy(float), np.zeros(len(found), bool)
+        for frame, rows in found.groupby("frame").indices.items():
+            spots = maps[frame].to_field(track.feet(boxes[rows]))
+            keep[rows] = field.on_field(spots, track.SIDELINE_MARGIN)
+        eyes = appearance.Eyes()
+        frames = read_frames(clip_path(play, view))
+        features, shades = appearance.describe(frames, found[keep], eyes)
+        columns = [*appearance.KINDS, *appearance.COLOURS]
+        values = np.hstack([kind_model(play, view, eyes)(features), shades])
+        table = pd.DataFrame(values, columns=columns, index=np.flatnonzero(keep))
+        table.to_parquet(saved)
+    return pd.read_parquet(saved)
+
+
 def tracks(play: str, view: str = "All29", **settings) -> pd.DataFrame:
-    """Smoothed position and speed for every tracked person."""
+    """Smoothed position, speed and team for every tracked person."""
     maps, _ = field_maps(play, view)
     spf = seconds_per_frame(clip_path(play, view))
     linked = track.link(detections(play, view), maps, spf, **settings)
-    return track.finish(track.rejoin(linked))
+    people = teams.sort_people(linked.join(looks(play, view), on="detection"))
+    people = people.drop(columns=["detection", *appearance.KINDS, *appearance.COLOURS])
+    return track.finish(track.rejoin(people))
 
 
 def visible_truth(play: str, maps: dict[int, FieldMap], how: Alignment, spf: float):
@@ -134,10 +189,17 @@ def visible_truth(play: str, maps: dict[int, FieldMap], how: Alignment, spf: flo
     return table.assign(visible=inside)
 
 
-def score(play: str, view: str = "All29", **settings) -> tuple[Report, Alignment]:
-    """Accuracy of one play against the NFL tracking."""
+def score(play: str, view: str = "All29", **settings) -> tuple[Report, PeopleReport, Alignment]:
+    """Accuracy of one play against the NFL tracking, and the hand labels if it has any.
+
+    Positions are scored on the people taken for players, so a player mistaken for an
+    official counts as missed.
+    """
     predicted = tracks(play, view, **settings)
     how = align(truth(play), predicted)
     maps, _ = field_maps(play, view)
     actual = visible_truth(play, maps, how, seconds_per_frame(clip_path(play, view)))
-    return evaluate(actual, how.apply(predicted)), how
+    placed = how.apply(predicted)
+    labels = appearance.labels(play) if play in appearance.labelled_plays() else None
+    players = placed[placed["team"].isin(teams.TEAMS)]
+    return evaluate(actual, players), evaluate_people(actual, placed, labels), how

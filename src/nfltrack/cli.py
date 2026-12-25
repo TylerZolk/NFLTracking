@@ -19,11 +19,17 @@ MEANINGFUL = {  # Column: (smallest average change worth reporting, whether lowe
     "median_speed_error_mph": (0.05, True),
     "coverage": (0.01, False),
     "identity_switches": (2.0, True),
+    "team_accuracy": (0.01, False),
+    "players_dropped": (0.01, True),
+    "officials_caught": (0.03, False),
 }
 TARGETS = {  # Column: (target, whether lower is better)
     "median_position_error_yd": (1.5, True),
     "median_speed_error_mph": (1.5, True),
     "coverage": (0.85, False),
+    "team_accuracy": (0.95, False),
+    "players_dropped": (0.02, True),
+    "officials_caught": (0.90, False),
 }
 
 
@@ -70,7 +76,8 @@ def _run(args: argparse.Namespace) -> None:
 def summarise(table: pd.DataFrame) -> dict:
     """Average over plays, so a long play does not count for more than a short one."""
     columns = [c for c in table.columns if c not in ("play", "rotated")]
-    return {c: float(np.mean(table[c])) for c in columns}
+    # Officials can only be scored on plays with hand labels, so gaps are left out.
+    return {c: float(table[c].mean()) for c in columns}
 
 
 def compare(before: dict, after: dict) -> list[str]:
@@ -84,7 +91,9 @@ def compare(before: dict, after: dict) -> list[str]:
         lines.append(f"new     {name}: was not scored before")
     for name in [n for n in new if n in old]:
         for column, (step, lower_is_better) in MEANINGFUL.items():
-            change = new[name][column] - old[name][column]
+            change = new[name].get(column, np.nan) - old[name].get(column, np.nan)
+            if np.isnan(change):
+                continue  # Not measured both times.
             # One play is noisier than the average, so it needs a bigger change to count.
             if abs(change) < step * (1 if name == "AVERAGE" else 2):
                 continue
@@ -101,7 +110,7 @@ def _eval(args: argparse.Namespace) -> None:
     rows, failed = [], []
     for play in _chosen(args):
         try:
-            report, how = pipeline.score(play, args.view)
+            report, people, how = pipeline.score(play, args.view)
         except pipeline.MappingError as problem:
             failed.append(str(problem))
             continue
@@ -110,6 +119,7 @@ def _eval(args: argparse.Namespace) -> None:
             {
                 "play": play,
                 **report.as_dict(),
+                **people.as_dict(),
                 "map_error_px": float(quality["error_px"].median()),
                 "map_ok": float(quality["ok"].mean()),
                 "shift_seconds": how.shift_seconds,

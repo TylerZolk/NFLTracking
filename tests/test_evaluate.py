@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nfltrack.evaluate import evaluate, resample
+from nfltrack.evaluate import evaluate, evaluate_people, resample
 
 
 def play(n_players: int = 22, seconds: float = 5.0, hz: float = 10.0, seed: int = 0):
@@ -107,3 +107,44 @@ def test_resample_does_not_invent_positions_across_a_gap():
     got = resample(prediction, np.array([0.0, 0.05, 0.5, 1.0, 1.05, 2.0]))
     assert got["t"].tolist() == [0.0, 0.05, 1.0, 1.05]
     assert got["x"].tolist() == pytest.approx([0, 0.5, 10, 10.5])
+
+
+def sorted_play():
+    truth = play(n_players=10)
+    truth["team"] = np.where(truth["player_id"].str[1:].astype(int) < 5, "home", "away")
+    prediction = as_prediction(truth)
+    prediction["team"] = prediction["team"].map({"home": "dark", "away": "light"})
+    return truth, prediction
+
+
+def test_team_names_may_be_either_way_round():
+    truth, prediction = sorted_play()
+    report = evaluate_people(truth, prediction)
+    assert (report.team_accuracy, report.players_dropped) == (1.0, 0.0)
+    assert np.isnan(report.officials_caught)
+
+
+def test_wrong_team_and_dropped_players_are_counted():
+    truth, prediction = sorted_play()
+    prediction.loc[prediction["track_id"] == "P0", "team"] = "light"
+    prediction.loc[prediction["track_id"] == "P1", "team"] = "official"
+    report = evaluate_people(truth, prediction)
+    assert report.team_accuracy == pytest.approx(0.8)
+    assert report.players_dropped == pytest.approx(0.1)
+
+
+def test_officials_are_matched_by_box():
+    truth, prediction = sorted_play()
+    box = {"x1": 0, "y1": 0, "x2": 10, "y2": 20}
+    prediction = prediction.assign(frame=0, x1=500, y1=0, x2=510, y2=20)
+    found = prediction.iloc[:1].assign(track_id="ref", team="official", **box)
+    missed = prediction.iloc[:1].assign(track_id="ump", team="light", **{**box, "x1": 50, "x2": 60})
+    labels = pd.DataFrame(
+        [
+            {"frame": 0, "kind": "official", **box},
+            {"frame": 0, "kind": "official", **box, "x1": 51, "x2": 61},
+            {"frame": 0, "kind": "player", **box, "x1": 500, "x2": 510},
+        ]
+    )
+    report = evaluate_people(truth, pd.concat([prediction, found, missed]), labels)
+    assert report.officials_caught == 0.5

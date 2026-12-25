@@ -198,3 +198,56 @@ def align(truth: pd.DataFrame, prediction: pd.DataFrame, limit: float = 1.5) -> 
     for step in (0.1, 0.03, 0.01):
         shift = min((shift + k * step for k in range(-2, 3)), key=lambda s: miss(rotated, s))
     return Alignment(rotated, round(float(shift), 3), miss(rotated, shift))
+
+
+@dataclass(frozen=True)
+class PeopleReport:
+    """How well people were sorted into teams, officials and others."""
+
+    team_accuracy: float  # Share of matched player-moments on the right team.
+    players_dropped: float  # Share of matched player-moments taken for a non-player.
+    officials_caught: float  # Share of labelled officials recognised. NaN without labels.
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def evaluate_people(
+    truth: pd.DataFrame, prediction: pd.DataFrame, labels: pd.DataFrame | None = None
+) -> PeopleReport:
+    """Score the `team` column of `prediction`, which must hold one team per track.
+
+    The video cannot say which team is at home, so the better of the two pairings is used.
+    A dropped player counts as the wrong team too.
+    """
+    team_of = prediction.drop_duplicates("track_id").set_index("track_id")["team"]
+    seen = match(truth, prediction).merge(truth, on=["t", "player_id"])
+    if "visible" in seen:
+        seen = seen[seen["visible"].astype(bool)]
+    if seen.empty:
+        return PeopleReport(float("nan"), float("nan"), float("nan"))
+    found = seen["track_id"].map(team_of)
+    pairings = ({"light": "home", "dark": "away"}, {"light": "away", "dark": "home"})
+    right = max(float((found.map(p) == seen["team"]).mean()) for p in pairings)
+    dropped = float((~found.isin(["light", "dark"])).mean())
+    return PeopleReport(right, dropped, _officials_caught(prediction, labels))
+
+
+def _officials_caught(prediction: pd.DataFrame, labels: pd.DataFrame | None) -> float:
+    if labels is None:
+        return float("nan")
+    by_frame = dict(tuple(prediction.groupby("frame")))
+    caught, total = 0, 0
+    for row in labels[labels["kind"] == "official"].itertuples():
+        now = by_frame.get(row.frame)
+        if now is None:
+            continue
+        wide = np.minimum(now["x2"], row.x2) - np.maximum(now["x1"], row.x1)
+        tall = np.minimum(now["y2"], row.y2) - np.maximum(now["y1"], row.y1)
+        shared = (wide.clip(lower=0) * tall.clip(lower=0)).to_numpy(float)
+        area = ((now["x2"] - now["x1"]) * (now["y2"] - now["y1"])).to_numpy(float)
+        overlap = shared / (area + (row.x2 - row.x1) * (row.y2 - row.y1) - shared)
+        if overlap.max() > 0.5:
+            total += 1
+            caught += now["team"].iloc[int(overlap.argmax())] == "official"
+    return caught / total if total else float("nan")

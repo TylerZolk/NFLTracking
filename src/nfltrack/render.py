@@ -20,8 +20,8 @@ TURF = (62, 92, 48)
 END_ZONE = (50, 74, 39)
 LINE = (215, 222, 212)
 TEXT = (255, 255, 255)
-TEAM_COLOURS = {"home": (60, 170, 245), "away": (235, 150, 70)}
-UNKNOWN = (200, 200, 200)
+TEAM_COLOURS = {"light": (245, 245, 245), "dark": (150, 60, 20), "official": (60, 205, 250)}
+UNKNOWN = (150, 150, 150)
 MARGIN = 2.0  # Yards of turf drawn outside the lines.
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
@@ -94,7 +94,8 @@ def draw_field(dots: Iterable[Dot], scale: float = 10.0, caption: str = "") -> n
             size = scale / 28
             (w, h), _ = cv2.getTextSize(dot.label, FONT, size, 1)
             origin = (centre[0] - w // 2, centre[1] + h // 2)
-            cv2.putText(image, dot.label, origin, FONT, size, (20, 20, 20), 1, cv2.LINE_AA)
+            ink = TEXT if dot.team == "dark" else (20, 20, 20)
+            cv2.putText(image, dot.label, origin, FONT, size, ink, 1, cv2.LINE_AA)
         if dot.speed_mph is not None:
             origin = (centre[0] + radius + 2, centre[1] - radius // 2)
             text = f"{dot.speed_mph:.0f}"
@@ -128,7 +129,11 @@ def write_video(path: Path, frames: Iterable[np.ndarray], fps: float) -> None:
 def play_frames(
     images: Iterable[tuple[int, np.ndarray]], tracks: pd.DataFrame, fps: float, title: str
 ) -> Iterator[np.ndarray]:
-    """The clip with boxes on top, and the 2D field underneath, for each frame."""
+    """The clip with boxes on top, and the 2D field underneath, for each frame.
+
+    The camera flown over the field is left out, and only players get a number and speed.
+    """
+    tracks = tracks[tracks["team"] != "camera"]
     width = 1280
     scale = width / (field.LENGTH + 2 * MARGIN)
     by_frame = dict(tuple(tracks.groupby("frame")))
@@ -140,8 +145,10 @@ def play_frames(
         for row in now.itertuples():
             a = (round(row.x1 * ratio), round(row.y1 * ratio))
             b = (round(row.x2 * ratio), round(row.y2 * ratio))
-            cv2.rectangle(top, a, b, (80, 220, 255), 1, cv2.LINE_AA)
-            dots.append(Dot(row.x, row.y, str(row.track_id), row.speed_mph))
+            cv2.rectangle(top, a, b, TEAM_COLOURS.get(row.team, UNKNOWN), 1, cv2.LINE_AA)
+            player = row.team in ("light", "dark")
+            label, speed = (str(row.track_id), row.speed_mph) if player else ("", None)
+            dots.append(Dot(row.x, row.y, label, speed, row.team))
         caption = f"{title}   {number / fps:4.1f} s   dots: track number, mph"
         bottom = draw_field(dots, scale, caption)
         both = np.vstack([top, bottom])
