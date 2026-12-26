@@ -58,11 +58,11 @@ def _run(args: argparse.Namespace) -> None:
     detector = None
     for play in _chosen(args):
         try:
-            pipeline.field_maps(play, args.view)
+            pipeline.field_maps(play, args.view, clicks=args.clicks)
         except pipeline.MappingError as problem:
             print(f"FAILED {problem}", flush=True)
             continue
-        if not (pipeline.CACHE / f"{play}_{args.view}_detections.parquet").exists():
+        if not pipeline.detected(play, args.view):
             detector = detector or Detector()
         pipeline.detections(play, args.view, detector=detector)
         tracks = pipeline.tracks(play, args.view)
@@ -122,27 +122,28 @@ def compare(before: dict, after: dict) -> list[str]:
     return lines
 
 
-def _prepare(play: str, view: str) -> None:
-    """Build the saved files for one play, which needs the graphics card to itself."""
+def _prepare(play: str, view: str, clicks: bool) -> str:
+    """Build the saved files for one play, which needs the graphics card to itself.
+
+    Returns what went wrong, or an empty string.
+    """
     from nfltrack import pipeline
 
     try:
-        pipeline.field_maps(play, view)
-    except pipeline.MappingError:
-        return  # Reported when it is scored.
+        pipeline.field_maps(play, view, clicks=clicks)
+    except pipeline.MappingError as problem:
+        return str(problem)
     pipeline.looks(play, view)
     for closer in pipeline.closer_views(play, view):
         pipeline.close_people(play, closer)
+    return ""
 
 
-def _score(play: str, view: str) -> dict | str:
-    """One row of results, or what went wrong."""
+def _score(play: str, view: str) -> dict:
+    """One row of results."""
     from nfltrack import pipeline
 
-    try:
-        report, people, how = pipeline.score(play, view)
-    except pipeline.MappingError as problem:
-        return str(problem)
+    report, people, how = pipeline.score(play, view)
     _, quality = pipeline.field_maps(play, view)
     return {
         "play": play,
@@ -157,14 +158,13 @@ def _score(play: str, view: str) -> dict | str:
 
 def _eval(args: argparse.Namespace) -> None:
     plays = _chosen(args)
-    for play in plays:
-        _prepare(play, args.view)
-    with ProcessPoolExecutor(min(WORKERS, len(plays))) as pool:
-        results = list(pool.map(_score, plays, [args.view] * len(plays)))
-    rows = [r for r in results if isinstance(r, dict)]
-    failed = [r for r in results if isinstance(r, str)]
-    if not rows:
+    problems = {play: _prepare(play, args.view, args.clicks) for play in plays}
+    failed = [problem for problem in problems.values() if problem]
+    plays = [play for play, problem in problems.items() if not problem]
+    if not plays:
         raise RuntimeError("no play could be scored: " + "; ".join(failed))
+    with ProcessPoolExecutor(min(WORKERS, len(plays))) as pool:
+        rows = list(pool.map(_score, plays, [args.view] * len(plays)))
     table = pd.DataFrame(rows)
     average = summarise(table)
     print(table.drop(columns="rotated").round(2).to_string(index=False))
@@ -199,14 +199,18 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="nfltrack", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, action, text in (
-        ("calibrate", _calibrate, "click known field points on one frame"),
+        ("calibrate", _calibrate, "mark the field by hand, for clips where it is not found"),
         ("run", _run, "track players and write a video and a CSV"),
         ("eval", _eval, "score against the NFL tracking"),
     ):
         sub = commands.add_parser(name, help=text)
         sub.add_argument("plays", nargs="*", help="play IDs; leave out to use --split")
-        sub.add_argument("--split", choices=("dev", "test", "test2"), default="dev")
+        sub.add_argument("--split", choices=("dev", "test", "test2", "test3"), default="dev")
         sub.add_argument("--view", choices=data.VIEWS[:2], default="All29")
+        if name != "calibrate":
+            sub.add_argument(
+                "--clicks", action="store_true", help="use the points marked with calibrate"
+            )
         if name == "run":
             sub.add_argument("--no-video", action="store_true", help="only write the CSV")
         if name == "eval":

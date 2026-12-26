@@ -121,7 +121,9 @@ def rejoin(tracks: pd.DataFrame) -> pd.DataFrame:
         axis=2,
     )
     possible = (gap > -JOIN_OVERLAP) & (gap <= JOIN_SECONDS) & (miss <= JOIN_YARDS)
-    np.fill_diagonal(possible, False)
+    # Only a later track can carry on from an earlier one. Without this, two brief tracks that
+    # overlap could each follow the other.
+    possible &= s[None, :, 1] > s[:, None, 1]
     possible &= np.array(teams)[:, None] == np.array(teams)[None]
     cost = np.where(possible, miss + np.abs(gap), 1e6)
     same = {}

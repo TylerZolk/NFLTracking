@@ -1,9 +1,9 @@
 """Find where the field is in every frame of a clip.
 
-A person clicks a few known points on one frame. The mapping is then snapped onto the
-painted yard lines and boundary, and carried through the clip: each frame starts from the
-previous one, corrected for camera motion, and is snapped to the paint again. Snapping
-every frame keeps small errors from building up.
+It starts from a few known points on one frame, found by `locate` or clicked by a person. The
+mapping is then snapped onto the painted yard lines and boundary, and carried through the clip:
+each frame starts from the previous one, corrected for camera motion, and is snapped to the
+paint again. Snapping every frame keeps small errors from building up.
 
 A flat mapping alone misses by 10-20 pixels near the left and right of the wide view,
 because the lens bends straight lines. One curvature number per clip accounts for that.
@@ -87,7 +87,7 @@ class Fit:
     def problem(self) -> str:
         """Why this fit should not be trusted, or an empty string."""
         if self.error_px > 5.0:
-            return f"the clicks do not line up with the painted lines ({self.error_px:.1f} px off)"
+            return f"the marked points do not fit the painted lines ({self.error_px:.1f} px off)"
         if self.samples < 60 or self.support < 0.35:
             return f"only {self.support:.0%} of the painted lines are visible"
         return ""
@@ -217,16 +217,16 @@ def _solve(found: np.ndarray, view: FieldMap) -> FieldMap:
     return FieldMap(to_image / np.linalg.norm(to_image), view.lens)
 
 
-def _layers(white: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def layers(white: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Lightly smoothed paint, and the same with everything but thin lines removed."""
     smooth = cv2.GaussianBlur(white, (3, 3), 0)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
     return smooth, cv2.morphologyEx(smooth, cv2.MORPH_TOPHAT, kernel)
 
 
-def _refine(layers: tuple[np.ndarray, np.ndarray], view: FieldMap, radii: tuple[float, ...]) -> Fit:
+def _refine(paint: tuple[np.ndarray, np.ndarray], view: FieldMap, radii: tuple[float, ...]) -> Fit:
     for radius in radii:
-        found, _ = _measure(*layers, view, radius)
+        found, _ = _measure(*paint, view, radius)
         lines = {(a, v) for a, v in found[:, :2]}
         if (
             len(found) < 30
@@ -238,29 +238,29 @@ def _refine(layers: tuple[np.ndarray, np.ndarray], view: FieldMap, radii: tuple[
         view = _solve(found, view)
     # Error is measured with a wide search. With a narrow one, a line that is badly off
     # finds no paint, drops out, and the fit looks better than it is.
-    wide, _ = _measure(*layers, view, WIDE)
-    near, visible = _measure(*layers, view, radii[-1])
+    wide, _ = _measure(*paint, view, WIDE)
+    near, visible = _measure(*paint, view, radii[-1])
     error = float(np.quantile(np.abs(wide[:, 4]), 0.8)) if len(wide) else float("inf")
     return Fit(view, error, len(near) / max(visible, 1), len(near))
 
 
 def refine(white: np.ndarray, view: FieldMap, radii: tuple[float, ...] = (14, 10, 7, 5, 5)) -> Fit:
     """Snap a rough mapping onto the painted lines, searching `radii` pixels each round."""
-    return _refine(_layers(white), view, radii)
+    return _refine(layers(white), view, radii)
 
 
 def start(white: np.ndarray, field_points: np.ndarray, clicks: np.ndarray) -> Fit:
-    """Fit the mapping and lens curvature on one frame from a person's clicks."""
+    """Fit the mapping and lens curvature on one frame from a few points known roughly."""
     height, width = white.shape
-    layers = _layers(white)
+    paint = layers(white)
 
     def attempt(curve: float) -> Fit:
         lens = Lens(curve, width, height)
         h = field.fit_homography(field_points, lens.straighten(clicks))
-        return _refine(layers, FieldMap(h, lens), (14, 10, 7, 5, 5))
+        return _refine(paint, FieldMap(h, lens), (14, 10, 7, 5, 5))
 
     def cost(fit: Fit) -> float:
-        wide, visible = _measure(*layers, fit.map, WIDE)
+        wide, visible = _measure(*paint, fit.map, WIDE)
         # Samples with no paint nearby count as a full miss, so losing lines never helps.
         missing = max(visible - len(wide), 0)
         return (np.abs(wide[:, 4]).sum() + WIDE * missing) / max(visible, 1)

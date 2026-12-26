@@ -10,8 +10,8 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from nfltrack import appearance, field, linking, rosters, teams, track
-from nfltrack.calibrate import FieldMap, Lens, camera_motion, follow, start, whiteness
+from nfltrack import appearance, field, linking, locate, rosters, teams, track
+from nfltrack.calibrate import FieldMap, Fit, Lens, camera_motion, follow, start, whiteness
 from nfltrack.data import DATA, clip_path, truth
 from nfltrack.evaluate import (
     Alignment,
@@ -63,26 +63,50 @@ def clicks_path(play: str, view: str) -> Path:
     return CLICKS / f"{play}_{view}.json"
 
 
-def field_maps(play: str, view: str = "All29", redo: bool = False) -> tuple[dict, pd.DataFrame]:
-    """The field mapping for every used frame, and how well each one fits the paint."""
-    saved = CACHE / f"{play}_{view}_maps.npz"
+def _from_clicks(play: str, view: str, frames: list[int], whites: list[np.ndarray]) -> list[Fit]:
     source = clicks_path(play, view)
     if not source.exists():
         raise FileNotFoundError(f"No clicks for {play} {view}. Run: nfltrack calibrate {play}")
-    if redo or not saved.exists() or saved.stat().st_mtime < source.stat().st_mtime:
-        config = json.loads(source.read_text())
-        points = np.array([(c["x"], field.ROWS[c["row"]]) for c in config["clicks"]], float)
-        clicks = np.array([(c["u"], c["v"]) for c in config["clicks"]], float)
+    config = json.loads(source.read_text())
+    points = np.array([(c["x"], field.ROWS[c["row"]]) for c in config["clicks"]], float)
+    clicks = np.array([(c["u"], c["v"]) for c in config["clicks"]], float)
+    reference = frames.index(config["frame"])
+    first = start(whites[reference], points, clicks)
+    if not first.ok:
+        raise MappingError(f"{play} {view}: {first.problem}")
+    return follow(whites, reference, first)
+
+
+def field_maps(
+    play: str, view: str = "All29", redo: bool = False, clicks: bool | None = None
+) -> tuple[dict, pd.DataFrame]:
+    """The field mapping for every used frame, and how well each one fits the paint.
+
+    The field is found automatically, or from a person's `clicks` if that is asked for. By
+    default whichever was saved last is used.
+    """
+    saved = CACHE / f"{play}_{view}_maps.npz"
+    usable = saved.exists() and not redo
+    if usable:
+        # Maps from before the field could be found automatically do not say, and were clicked.
+        with np.load(saved) as z:
+            clicked = bool(z["clicked"]) if "clicked" in z else True
+        usable = clicks is None or clicks == clicked
+        if clicked and clicks_path(play, view).exists():
+            usable &= _fresh(saved, clicks_path(play, view))
+    if not usable:
         frames, whites = [], []
         for number, image in read_frames(clip_path(play, view)):
             frames.append(number)
             whites.append(whiteness(image))
-        reference = frames.index(config["frame"])
-        first = start(whites[reference], points, clicks)
-        if not first.ok:
-            raise MappingError(f"{play} {view}: {first.problem}")
-        fits = follow(whites, reference, first)
-        lens = first.map.lens
+        if clicks:
+            fits = _from_clicks(play, view, frames, whites)
+        else:
+            fits, problem = locate.find(whites)
+            if problem:
+                advice = f"Mark it with 'nfltrack calibrate {play}', then add --clicks"
+                raise MappingError(f"{play} {view}: {problem}. {advice}")
+        lens = fits[0].map.lens
         saved.parent.mkdir(parents=True, exist_ok=True)
         np.savez(
             saved,
@@ -92,6 +116,7 @@ def field_maps(play: str, view: str = "All29", redo: bool = False) -> tuple[dict
             error_px=[f.error_px for f in fits],
             support=[f.support for f in fits],
             ok=[f.ok for f in fits],
+            clicked=bool(clicks),
         )
     z = np.load(saved)
     lens = Lens(float(z["lens"][0]), int(z["lens"][1]), int(z["lens"][2]))
@@ -100,14 +125,20 @@ def field_maps(play: str, view: str = "All29", redo: bool = False) -> tuple[dict
     return maps, quality
 
 
+def detected(play: str, view: str = "All29") -> bool:
+    """Whether the people in a clip have been found since its field was last mapped."""
+    names = ("detections.parquet", "maps.npz")
+    return _fresh(*(CACHE / f"{play}_{view}_{name}" for name in names))
+
+
 def detections(play: str, view: str = "All29", redo: bool = False, detector=None) -> pd.DataFrame:
     """Every person found on or near the field, one row per box."""
     saved = CACHE / f"{play}_{view}_detections.parquet"
-    if redo or not saved.exists():
+    maps, _ = field_maps(play, view)
+    if redo or not detected(play, view):
         from nfltrack.detect import Detector, field_box
 
         detector = detector or Detector()
-        maps, _ = field_maps(play, view)
         parts = []
         for number, image in read_frames(clip_path(play, view)):
             found = detector(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), field_box(maps[number]))

@@ -72,6 +72,14 @@ def test_does_not_join_different_places():
     assert rejoin(g)["track_id"].nunique() == 2
 
 
+def test_brief_overlapping_tracks_do_not_follow_each_other():
+    # Each ends within the allowed overlap of the other's start, so either could come first.
+    t = np.arange(6) / 30
+    a = pd.DataFrame({"t": t, "x": 30.0, "y": 20.0, "track_id": 1})
+    b = pd.DataFrame({"t": t + 1 / 30, "x": 30.5, "y": 20.0, "track_id": 2})
+    assert rejoin(pd.concat([a, b]))["track_id"].unique().tolist() == [1]
+
+
 @pytest.mark.parametrize("low, high, size", [(0, 1920, 560), (100, 700, 420), (0, 300, 420)])
 def test_tiles_cover_everything_and_overlap(low, high, size):
     starts = tile_starts(low, high, size)

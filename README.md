@@ -69,9 +69,15 @@ Keep the repo out of OneDrive or any other synced folder.
 ## Use
 
 ```powershell
-uv run nfltrack calibrate 58582_003121   # click a few known field points, once per clip
 uv run nfltrack run 58582_003121         # video and CSV in outputs/, downloads models once
 uv run nfltrack eval --split dev         # score against the NFL tracking
+```
+
+If the field is not found in a clip, it can be marked by hand:
+
+```powershell
+uv run nfltrack calibrate 58582_003121   # click a few known field points
+uv run nfltrack run 58582_003121 --clicks
 ```
 
 ## Data
@@ -90,8 +96,11 @@ listed there still work, without names.
 
 ## How it works
 
-1. **Find the field** (`calibrate.py`). A few clicks give a rough mapping, which snaps onto
-   the painted lines and follows the camera frame by frame. It also corrects lens
+1. **Find the field** (`locate.py`, `calibrate.py`). Hundreds of thousands of plausible camera
+   positions are tried on one picture, and the best are nudged until the lines they expect land
+   on paint. The painted yard numbers then settle which line is which. Five pictures are worked
+   out separately, and the clip is refused unless at least three agree. The mapping then snaps
+   onto the painted lines and follows the camera frame by frame. It also corrects lens
    curvature, which otherwise puts the picture's edges 10 to 20 pixels off.
 2. **Find people** (`detect.py`). A pretrained RF-DETR runs on overlapping tiles, because
    players are only about 40 pixels tall in the wide view.
