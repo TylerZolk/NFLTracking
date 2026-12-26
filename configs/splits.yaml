@@ -1,5 +1,5 @@
 # One play per game, drawn at random before any video was watched.
-# Tune on dev only. Never tune on test or test2.
+# Tune on dev only. Never tune on test, test2 or test3.
 # The first 5 dev plays and `test` date from Phase 1. The other 15 dev plays and `test2` were
 # added for Phase 2c, because five plays were too few to tell a better tracker from luck.
 dev:
@@ -46,3 +46,25 @@ test2:
   - "58552_002943"
   - "58565_003743"
   - "58568_002209"
+# Drawn for Phase 3, to see whether the field is found in clips nobody has marked.
+test3:
+  - "58213_004027"
+  - "58216_001939"
+  - "58255_002579"
+  - "58293_000319"
+  - "58332_003535"
+  - "58384_000142"
+  - "58407_001855"
+  - "58414_000727"
+  - "58507_003903"
+  - "58508_001718"
+  - "58510_000855"
+  - "58514_001989"
+  - "58519_003798"
+  - "58527_000757"
+  - "58545_000874"
+  - "58553_001995"
+  - "58557_000463"
+  - "58558_000573"
+  - "58561_003088"
+  - "58580_003294"
