@@ -55,4 +55,6 @@ def test_every_play_has_a_home_team():
     from nfltrack.cli import BASELINES
 
     homes = yaml.safe_load((BASELINES / "home_teams.yaml").read_text())
-    assert set(homes) == {p for s in ("dev", "test", "test2") for p in data.plays(s)}
+    splits = yaml.safe_load(data.SPLITS.read_text())
+    assert set(homes) == {play for plays in splits.values() for play in plays}
+    assert all(isinstance(team, str) for team in homes.values())  # A bare NO becomes False.

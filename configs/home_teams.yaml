@@ -1,5 +1,6 @@
 # Who is at home in each play, read from the logos painted on the field in the video, never from
 # the NFL tracking. The date of the clip then says who they were playing.
+# New Orleans needs quotes: YAML reads a bare NO as "false".
 "58260_001249": DAL
 "58326_002516": MIN
 "58399_000570": HOU
@@ -40,3 +41,23 @@
 "58552_002943": ATL
 "58565_003743": NE
 "58568_002209": ATL
+"58213_004027": SEA
+"58216_001939": NYJ
+"58255_002579": TEN
+"58293_000319": KC
+"58332_003535": ATL
+"58384_000142": MIA
+"58407_001855": NE
+"58414_000727": KC
+"58507_003903": CIN
+"58508_001718": DET
+"58510_000855": IND
+"58514_001989": NE
+"58519_003798": WAS
+"58527_000757": PHI
+"58545_000874": DEN
+"58553_001995": BUF
+"58557_000463": MIN
+"58558_000573": "NO"
+"58561_003088": LA
+"58580_003294": DAL

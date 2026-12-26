@@ -322,7 +322,7 @@ def lag_scores(
     whatever the lag. All zeros if there is too little to go on.
     """
     good = [n for n in matches if matches[n].ok]
-    good = [n for n in good if all(n + c in people for c in (min(choices), max(choices)))]
+    good = [n for n in good if all(n + c in people for c in choices)]
     if len(good) < 5:
         return np.zeros(len(choices))
     reach = max(max(choices), 1)

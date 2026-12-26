@@ -125,6 +125,16 @@ def test_notices_views_that_are_out_of_step():
     assert choices[int(scores.argmax())] == 12
 
 
+def test_moments_without_players_do_not_stop_the_lag_search():
+    people, boxes, motion, _ = moving_scene()
+    matches = place(people, boxes, motion, "Endzone", SIZE)
+    late = {n + 12: s for n, s in people.items()}
+    del late[sorted(late)[len(late) // 2]]  # Nobody was followed in the wide view just then.
+    choices = [0, 6, 12, 18]
+    scores = lag_scores(late, boxes, matches, choices)
+    assert choices[int(scores.argmax())] == 12
+
+
 def test_a_fixed_camera_stays_put():
     spots = crowd()
     match = fit(END, spots, boxes_for(END, spots), FIXED)
