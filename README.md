@@ -8,23 +8,27 @@ jersey number, then scores the result against the NFL's own player tracking data
 Give it a clip and it finds the field, the players, their teams and their numbers. Nobody has to
 mark anything on the video.
 
-Forty plays from forty games are held back for testing, and never used to choose settings.
-Thirty-six could be processed.
+Eighty plays from eighty games are held back for testing, and never used to choose settings.
+Seventy-six could be processed. The newest forty were drawn after the first forty had been
+scored, and nothing was changed after seeing them.
 
-| Measure | Result | Target |
-|---|---|---|
-| Median position error | 0.44 yards | 1.5 or less |
-| Median speed error | 0.52 mph | 1.5 or less |
-| Visible players tracked | 89% | 85% or more |
-| Identity switches per play | 5.9 | 12 or less |
-| Players on the right team | 94.0% | 95% or more (missed) |
-| Players mistaken for officials or staff | 2.8% | 2% or less (missed) |
-| Players given a jersey number | 58% | none set |
-| Of those, the right number | 93% | 90% or more |
+| Measure | All 76 plays | Newest 39 | Target |
+|---|---|---|---|
+| Median position error | 0.43 yards | 0.43 yards | 1.5 or less |
+| Median speed error | 0.53 mph | 0.54 mph | 1.5 or less |
+| Visible players tracked | 89% | 89% | 85% or more |
+| Identity switches per play | 6.4 | 7.0 | 12 or less |
+| Players on the right team | 93.8% | 94.5% | 95% or more (missed) |
+| Players mistaken for officials or staff | 1.9% | 1.3% | 2% or less |
+| Players given a jersey number | 64% | 69% | none set |
+| Of those, the right number | 89% | 87% | 90% or more (missed) |
 
-Both misses come from one clip, which was filmed after the final whistle with both full squads
-walking around the field. It was drawn at random like the rest, so it counts. Without it, 95.4%
-of players are on the right team and 1.3% are mistaken for someone else.
+Four of the first forty plays prompted the latest changes: low cameras, small pictures and zooming.
+Three of those four are among the 76. Leaving them out changes no result by more than about a
+point, or 0.2 switches.
+
+One clip was filmed after the final whistle, with both full squads walking around the field. It
+was drawn at random like the rest, so it counts.
 
 Averages are over the processed plays. Errors cover matched players only: a player with no
 track within 3 yards counts against coverage instead. "Right team" means the two teams are
@@ -37,16 +41,15 @@ straight-line guess, which counts as tracked and is marked `hidden` in the outpu
 |---|---|
 | Twenty development plays | 20 |
 | Twenty test plays that had been marked by hand | 17, and by hand 18 |
-| Twenty new test plays that nobody had marked | 19 |
+| Twenty test plays that nobody had marked | 19 at first, 20 after a change they prompted |
+| Forty newer test plays that nobody had marked | 39 |
 
 - Where both exist, the automatic field and the hand-marked one are within 0.07 yards.
-- On the 17 test plays that work both ways, accuracy is level. Switches are 7.5 per play against
+- On the 17 test plays that work both ways, accuracy is level. Switches are 7.4 per play against
   6.6 by hand, which is within the noise: moving a map by one centimetre changes the average by
   about as much.
-- No field was put in the wrong place. The new plays were checked against the NFL tracking and
+- No field was put in the wrong place. Every play was checked against the NFL tracking, and some
   by eye.
-- One new clip crashed the scoring at first. That bug was fixed after seeing it, and nothing else
-  was changed after seeing test results.
 
 Officials are not in the NFL data, so they are scored on five development plays, where people
 were labelled by hand: 98% of officials were recognised. Each of those plays is judged by a
@@ -54,21 +57,24 @@ model that has not seen it, but other settings were chosen on them.
 
 **Where it struggles**
 
-- **Four of the forty test clips are refused**, rather than guessing where the field is. Smoke hid
-  most of the paint in one and snow in another. The third has an unusually low camera, and works
-  if marked by hand. The fourth is a smaller picture (1280 x 720).
-- **Cameras that zoom a lot during the play.** Lens curvature changes with zoom, but one value is
-  used per clip. In two of the new plays this puts the field 0.25 to 0.7 yards out for a tenth to
-  a fifth of the clip, and more at the edge of the picture.
+- **Four of the eighty test clips are refused**, rather than guessing where the field is. Smoke hid
+  most of the paint in one and snow in another. The other two were filmed from an unusually low
+  camera in Chicago. One of them had also been marked by hand, and works that way. A separate
+  search for low cameras finds the field in made-up pictures, but not yet in these two.
+- **Cameras that zoom a lot during the play.** Lens curvature changes with zoom, so it is measured
+  again as the camera zooms. That fixed two test plays where the field had drifted 0.25 to 0.7
+  yards. None of the newest forty zooms much, so it is not yet proven on a new play. Frames
+  blurred by a fast zoom are still out, and are marked as unreliable.
+- **Small pictures.** Only one of the hundred clips is smaller than 1920 x 1080. Its field and
+  positions are right, but the players are so tiny that only 56% are on the right team.
 - **Bunched players and haze.** Apart from the clip after the whistle, the lowest coverage on a
-  test play is 53%, with both teams packed together at the goal line. On a hazy development play
-  it is 43%.
+  test play is 55%. On a hazy development play it is 43%.
 - **Crowds.** On the development plays, seven in ten of the switches happen with at least two
   other players within 2.5 yards.
-- **Teams.** Apart from the clip after the whistle, the worst test play has 81% of players on
-  the right team.
-- **Numbers.** A number is only shown when it is clearly ahead of every other, so four in ten
-  player-moments have none.
+- **Teams.** Apart from the small picture and the clip after the whistle, the worst test play has
+  77% of players on the right team.
+- **Numbers.** A number is only shown when it is clearly ahead of every other, so more
+  than a third of player-moments have none.
 - **The sidelines.** Coaches and substitutes at the edge can pass for players or officials.
 
 ## Setup
@@ -114,10 +120,11 @@ listed there still work, without names.
 
 1. **Find the field** (`locate.py`, `calibrate.py`). Hundreds of thousands of plausible camera
    positions are tried on one picture, and the best are nudged until the lines they expect land
-   on paint. The painted yard numbers then settle which line is which. Five pictures are worked
-   out separately, and the clip is refused unless at least three agree. The mapping then snaps
-   onto the painted lines and follows the camera frame by frame. It also corrects lens
-   curvature, which otherwise puts the picture's edges 10 to 20 pixels off.
+   on paint. The painted yard numbers then settle which line is which, and have to fit on both
+   sides of the field. Five pictures are worked out separately, and the clip is refused unless
+   at least three agree. The mapping then snaps onto the painted lines and follows the camera
+   frame by frame. It also corrects lens curvature, which otherwise puts the picture's edges 10
+   to 20 pixels off, and measures it again when the camera zooms.
 2. **Find people** (`detect.py`). A pretrained RF-DETR runs on overlapping tiles, because
    players are only about 40 pixels tall in the wide view.
 3. **Link them** (`track.py`). BoT-SORT follows each person from frame to frame.
