@@ -27,6 +27,7 @@ EDGES = [(1, 0.0), (1, field.WIDTH), (0, 0.0), (0, field.LENGTH)]
 MIN_RIDGE = 18.0  # How much brighter than its surroundings paint must be, out of 255.
 MIN_EDGE = 8.0
 WIDE = 14.0  # Pixels searched when judging how good a finished fit is.
+ZOOMED = 0.01  # Share the picture may grow or shrink before the curvature is measured again.
 
 
 @dataclass(frozen=True)
@@ -260,10 +261,7 @@ def start(white: np.ndarray, field_points: np.ndarray, clicks: np.ndarray) -> Fi
         return _refine(paint, FieldMap(h, lens), (14, 10, 7, 5, 5))
 
     def cost(fit: Fit) -> float:
-        wide, visible = _measure(*paint, fit.map, WIDE)
-        # Samples with no paint nearby count as a full miss, so losing lines never helps.
-        missing = max(visible - len(wide), 0)
-        return (np.abs(wide[:, 4]).sum() + WIDE * missing) / max(visible, 1)
+        return _misfit(paint, fit)
 
     curves = np.linspace(-0.12, 0.12, 13)
     best = min((attempt(c) for c in curves), key=cost)
@@ -271,6 +269,47 @@ def start(white: np.ndarray, field_points: np.ndarray, clicks: np.ndarray) -> Fi
         around = [attempt(best.map.lens.curve + d) for d in (-step, step)]
         best = min([best, *around], key=cost)
     return best
+
+
+def _misfit(paint: tuple[np.ndarray, np.ndarray], fit: Fit) -> float:
+    """Average distance from line to paint in pixels."""
+    wide, visible = _measure(*paint, fit.map, WIDE)
+    # Samples with no paint nearby count as a full miss, so losing lines never helps.
+    missing = max(visible - len(wide), 0)
+    return (np.abs(wide[:, 4]).sum() + WIDE * missing) / max(visible, 1)
+
+
+def _yard_size(view: FieldMap) -> float:
+    """How large a yard looks in the middle of the picture, in pixels."""
+    middle = np.array([view.lens.width / 2, view.lens.height / 2])
+    spots = view.to_field(np.array([middle - [20, 0], middle + [20, 0]]))
+    return 40 / float(np.linalg.norm(spots[1] - spots[0]))
+
+
+def _recurve(white: np.ndarray, fit: Fit) -> Fit:
+    """The same fit with its lens curvature measured again, in small steps."""
+    paint = layers(white)
+    best, lowest = fit, _misfit(paint, fit)
+    for step in (0.005, 0.0025, 0.00125):
+        improved = True
+        while improved:
+            improved = False
+            for d in (-step, step):
+                lens = Lens(best.map.lens.curve + d, best.map.lens.width, best.map.lens.height)
+                # The same field spots stay where they are in the picture while the lens changes.
+                other = _refine(paint, _with_lens(best.map, lens), (7, 5, 5))
+                misfit = _misfit(paint, other)
+                if other.ok and misfit < lowest - 1e-3:
+                    best, lowest, improved = other, misfit, True
+    return best
+
+
+def _with_lens(view: FieldMap, lens: Lens) -> FieldMap:
+    """Nearly the same map through a lens with another curvature."""
+    size = np.array([view.lens.width, view.lens.height])
+    pixels = np.stack(np.meshgrid(np.linspace(0.05, 0.95, 7), np.linspace(0.3, 0.95, 5)), -1)
+    pixels = pixels.reshape(-1, 2) * size
+    return FieldMap(field.fit_homography(view.to_field(pixels), lens.straighten(pixels)), lens)
 
 
 def camera_motion(before: np.ndarray, after: np.ndarray, lens: Lens) -> np.ndarray:
@@ -295,17 +334,24 @@ def camera_motion(before: np.ndarray, after: np.ndarray, lens: Lens) -> np.ndarr
 
 
 def follow(whites: list[np.ndarray], reference: int, first: Fit) -> list[Fit]:
-    """Carry the mapping from frame `reference` to every other frame, in both directions."""
+    """Carry the mapping from frame `reference` to every other frame, in both directions.
+
+    The curvature of the lens changes as it zooms, so it is measured again whenever it has.
+    """
     fits: list[Fit | None] = [None] * len(whites)
     fits[reference] = first
-    lens = first.map.lens
     half = [cv2.resize(w, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA) for w in whites]
     for step in (1, -1):
         i = reference + step
+        size = _yard_size(first.map)
         while 0 <= i < len(whites):
+            lens = fits[i - step].map.lens
             motion = camera_motion(half[i - step], half[i], lens)
             guess = FieldMap(motion @ fits[i - step].map.h, lens)
             fit = refine(whites[i], guess, radii=(6, 4))
+            if fit.ok and abs(np.log(_yard_size(fit.map) / size)) > ZOOMED:
+                fit = _recurve(whites[i], fit)
+                size = _yard_size(fit.map)
             # If the paint is hidden, trust camera motion alone for this frame.
             fits[i] = fit if fit.ok else Fit(guess, fit.error_px, fit.support, fit.samples)
             i += step

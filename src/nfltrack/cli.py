@@ -73,7 +73,8 @@ def _run(args: argparse.Namespace) -> None:
             path = data.clip_path(play, args.view)
             fps = 1 / pipeline.seconds_per_frame(path)
             target = OUTPUTS / f"{play}_{args.view}.mp4"
-            frames = play_frames(pipeline.read_frames(path), tracks, fps, play)
+            pictures = pipeline.tracked_frames(play, args.view)
+            frames = play_frames(pictures, tracks, fps, play)
             write_video(target, frames, fps / pipeline.STRIDE)
             message += f", video at {target}"
         print(message, flush=True)
@@ -205,7 +206,9 @@ def main(argv: list[str] | None = None) -> None:
     ):
         sub = commands.add_parser(name, help=text)
         sub.add_argument("plays", nargs="*", help="play IDs; leave out to use --split")
-        sub.add_argument("--split", choices=("dev", "test", "test2", "test3"), default="dev")
+        sub.add_argument(
+            "--split", choices=("dev", "test", "test2", "test3", "test4"), default="dev"
+        )
         sub.add_argument("--view", choices=data.VIEWS[:2], default="All29")
         if name != "calibrate":
             sub.add_argument(

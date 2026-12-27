@@ -23,6 +23,7 @@ from nfltrack.evaluate import (
 )
 
 STRIDE = 2  # Use every second frame: 30 a second is plenty at football speeds.
+WIDTH = 1920  # Pixels. Sizes in the code suit this, so smaller wide videos are enlarged to it.
 CLOSE_VIEWS = ("Endzone", "Sideline")
 CLOSE_STRIDE = 6  # Ten looks a second at each jersey number is plenty.
 OUT_OF_STEP = 0.8  # Seconds the closer views may be ahead of or behind the wide one.
@@ -33,6 +34,20 @@ CACHE = DATA / "cache"
 
 class MappingError(RuntimeError):
     """The field could not be located reliably in this clip."""
+
+
+def full_size(image: np.ndarray) -> np.ndarray:
+    """A picture of the tracked view at the size everything is tuned for."""
+    if image.shape[1] == WIDTH:
+        return image
+    height = round(image.shape[0] * WIDTH / image.shape[1])
+    return cv2.resize(image, (WIDTH, height), interpolation=cv2.INTER_CUBIC)
+
+
+def tracked_frames(play: str, view: str) -> Iterator[tuple[int, np.ndarray]]:
+    """Every used frame of the view that players are tracked in, at full size."""
+    for number, image in read_frames(clip_path(play, view)):
+        yield number, full_size(image)
 
 
 def read_frames(path: Path) -> Iterator[tuple[int, np.ndarray]]:
@@ -96,7 +111,7 @@ def field_maps(
             usable &= _fresh(saved, clicks_path(play, view))
     if not usable:
         frames, whites = [], []
-        for number, image in read_frames(clip_path(play, view)):
+        for number, image in tracked_frames(play, view):
             frames.append(number)
             whites.append(whiteness(image))
         if clicks:
@@ -113,14 +128,19 @@ def field_maps(
             frames=frames,
             h=[f.map.h for f in fits],
             lens=[lens.curve, lens.width, lens.height],
+            curves=[f.map.lens.curve for f in fits],  # Changes when the camera zooms.
             error_px=[f.error_px for f in fits],
             support=[f.support for f in fits],
             ok=[f.ok for f in fits],
             clicked=bool(clicks),
         )
     z = np.load(saved)
-    lens = Lens(float(z["lens"][0]), int(z["lens"][1]), int(z["lens"][2]))
-    maps = {int(n): FieldMap(h, lens) for n, h in zip(z["frames"], z["h"], strict=True)}
+    size = int(z["lens"][1]), int(z["lens"][2])
+    curves = z["curves"] if "curves" in z else np.full(len(z["h"]), z["lens"][0])
+    maps = {
+        int(n): FieldMap(h, Lens(float(curve), *size))
+        for n, h, curve in zip(z["frames"], z["h"], curves, strict=True)
+    }
     quality = pd.DataFrame({k: z[k] for k in ("frames", "error_px", "support", "ok")})
     return maps, quality
 
@@ -140,7 +160,7 @@ def detections(play: str, view: str = "All29", redo: bool = False, detector=None
 
         detector = detector or Detector()
         parts = []
-        for number, image in read_frames(clip_path(play, view)):
+        for number, image in tracked_frames(play, view):
             found = detector(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), field_box(maps[number]))
             boxes = pd.DataFrame(found.xyxy, columns=["x1", "y1", "x2", "y2"])
             parts.append(boxes.assign(frame=number, confidence=found.confidence))
@@ -165,7 +185,7 @@ def kind_model(play: str, view: str = "All29", eyes=None) -> appearance.KindMode
         if not _fresh(saved, appearance.PEOPLE / f"{other}.csv"):
             table = appearance.labels(other)
             eyes = eyes or appearance.Eyes()
-            seen, _ = appearance.describe(read_frames(clip_path(other, view)), table, eyes)
+            seen, _ = appearance.describe(tracked_frames(other, view), table, eyes)
             saved.parent.mkdir(parents=True, exist_ok=True)
             np.savez(saved, features=seen, kinds=table["kind"].map(appearance.KINDS.index))
         z = np.load(saved)
@@ -186,7 +206,7 @@ def looks(play: str, view: str = "All29", redo: bool = False) -> pd.DataFrame:
             spots = maps[frame].to_field(track.feet(boxes[rows]))
             keep[rows] = field.on_field(spots, track.SIDELINE_MARGIN)
         eyes = appearance.Eyes()
-        frames = read_frames(clip_path(play, view))
+        frames = tracked_frames(play, view)
         features, shades = appearance.describe(frames, found[keep], eyes)
         columns = [*appearance.KINDS, *appearance.COLOURS]
         values = np.hstack([kind_model(play, view, eyes)(features), shades])

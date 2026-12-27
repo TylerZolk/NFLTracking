@@ -110,3 +110,24 @@ def test_follows_a_panning_camera_without_drift(painted):
 
 def test_says_so_when_there_is_no_paint():
     assert not refine(np.full((1080, 1920), 40, np.uint8), view()).ok
+
+
+def test_lens_curvature_is_measured_again_as_the_camera_zooms(painted):
+    # Real lenses bend the picture less, or the other way, when zoomed out.
+    steps = np.linspace(0, 1, 16)
+    actual = [view(curve=0.0175 - 0.05 * s, pan=-8 + 4 * s, zoom=1.7 - 0.6 * s) for s in steps]
+    whites = [whiteness(photograph(painted, a, seed=i)) for i, a in enumerate(actual)]
+    known = np.array([[30, 0], [70, 0], [30, field.WIDTH], [70, field.WIDTH], [50, 0.0]])
+    first = start(whites[0], known, actual[0].to_image(known))
+    fits = follow(whites, 0, first)
+    assert all(fit.ok for fit in fits)
+    assert fits[-1].map.lens.curve == pytest.approx(actual[-1].lens.curve, abs=0.006)
+    assert max(worst_error_yards(f.map, a) for f, a in zip(fits, actual, strict=True)) < 0.15
+
+
+def test_curvature_stays_put_without_zooming(painted):
+    actual = [view(curve=0.0175, pan=p) for p in (-4, -3, -2)]
+    whites = [whiteness(photograph(painted, a, seed=i)) for i, a in enumerate(actual)]
+    known = np.array([[30, 0], [80, 0], [30, field.WIDTH], [80, field.WIDTH], [50, 0.0]])
+    fits = follow(whites, 0, start(whites[0], known, actual[0].to_image(known)))
+    assert len({fit.map.lens.curve for fit in fits}) == 1

@@ -24,10 +24,16 @@ from nfltrack.calibrate import FieldMap, Fit, Lens, follow, layers, refine, star
 # A camera is the spot on the field it points at (x, y), how big a yard looks there as a share
 # of the picture's width, its roll in radians, and where it stands (x, y, z) in yards. Turning
 # a camera and moving it look much the same, so searching pan and tilt directly gets stuck.
-LOWEST = (10.0, 0.0, 0.006, -0.05, 50.0, -110.0, 35.0)
-HIGHEST = (110.0, 50.0, 0.025, 0.05, 75.0, -55.0, 75.0)
+LOWEST = (10.0, 0.0, 0.006, -0.05, 50.0, -110.0)
+HIGHEST = (110.0, 50.0, 0.025, 0.05, 75.0, -35.0)
+# Heights are searched one range at a time, usual ones first. From low down the paint is thin
+# and squashed, so in one big search the high cameras take all the places at the start.
+HEIGHTS = ((35.0, 75.0), (10.0, 40.0))
 STEP = (4.0, 2.5, 0.0013, 0.02, 4.0, 8.0, 6.0)  # Changes that each move the picture a little.
-CURVE = 0.015  # Typical lens curvature. `start` finds the real one.
+# Lens curvature against zoom (focal length in half picture widths), as seen on the dev plays.
+# `start` finds the real one.
+ZOOMS = (1.78, 2.17, 2.7, 3.1)
+CURVES = (-0.05, -0.0025, 0.014, 0.0177)
 TRIES = 300_000
 SLIDES = (-8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0)  # Yards across the field.
 STRETCHES = (0.8, 0.9, 1.11, 1.25)
@@ -60,7 +66,9 @@ DIGITS = {
 PICTURES = 5  # Pictures from each clip that are worked out separately.
 AGREEING = 3  # How many of them must give the same answer.
 SAME_MAP = 0.5  # Yards two answers may differ by.
-READABLE = 0.30  # How well the numbers must match the ones that should be there.
+# How well the numbers on each side in view must match the ones that should be there. With one
+# sideline 3 yards out, the other side still matches well, so an average would let that pass.
+READABLE = 0.30
 CLEAR = 0.02  # How far ahead of every other yard line that match must be.
 
 
@@ -69,7 +77,7 @@ class Numbers:
     """What the painted numbers say about which yard line is which."""
 
     shift: int  # Yards to add to every x.
-    match: float  # 1 is a perfect match with the numbers that should be there.
+    match: float  # 1 is a perfect match with the numbers that should be there. Weakest side.
     lead: float  # How much better that is than any other shift.
 
     @property
@@ -115,7 +123,18 @@ def _homographies(cameras: torch.Tensor, width: int, height: int) -> torch.Tenso
     return torch.cat([turn[:, :, :2], -(turn @ place)], 2)
 
 
-def _look(picture: torch.Tensor, h: torch.Tensor, spots: torch.Tensor):
+def _curves(cameras: torch.Tensor) -> torch.Tensor:
+    """The lens curvature each camera should have at its zoom."""
+    aim_x, aim_y, size, _, x, y, z = cameras.unbind(1)
+    zoom = 2 * size * torch.sqrt((aim_x - x) ** 2 + (aim_y - y) ** 2 + z**2)
+    curve = torch.full_like(zoom, CURVES[0])
+    for i in range(len(ZOOMS) - 1):
+        along = (zoom - ZOOMS[i]) / (ZOOMS[i + 1] - ZOOMS[i])
+        curve = curve + (CURVES[i + 1] - CURVES[i]) * along.clamp(0, 1)
+    return curve
+
+
+def _look(picture: torch.Tensor, h: torch.Tensor, curves: torch.Tensor, spots: torch.Tensor):
     """Brightness of `picture` at each field spot for each camera, and which are in view."""
     height, width = picture.shape
     ones = torch.ones(len(spots), 1, device=spots.device)
@@ -123,7 +142,7 @@ def _look(picture: torch.Tensor, h: torch.Tensor, spots: torch.Tensor):
     middle = torch.tensor([width / 2, height / 2], device=spots.device)
     offset = (seen[..., :2] / seen[..., 2:].clamp(min=1) - middle) / (width / 2)
     r2 = (offset**2).sum(-1, keepdim=True)
-    offset = offset * 2 / (1 + (1 - 4 * CURVE * r2).clamp(min=0).sqrt())
+    offset = offset * 2 / (1 + (1 - 4 * curves[:, None, None] * r2).clamp(min=0).sqrt())
     spot = offset * torch.tensor([1, width / height], device=spots.device)
     inside = (seen[..., 2] > 1) & (spot.abs() < 0.995).all(-1)
     values = torch.nn.functional.grid_sample(picture[None, None], spot[None], align_corners=False)
@@ -133,10 +152,10 @@ def _look(picture: torch.Tensor, h: torch.Tensor, spots: torch.Tensor):
 def _score(pictures: torch.Tensor, cameras: torch.Tensor) -> torch.Tensor:
     """How well each camera explains the paint. About 2 is a perfect match."""
     _, height, width = pictures.shape
-    h = _homographies(cameras, width, height)
+    h, curves = _homographies(cameras, width, height), _curves(cameras)
     means, counts = [], []
     for spots, layer in zip(_expected(), (0, 0, 1, 1), strict=True):
-        values, inside = _look(pictures[layer], h, spots)
+        values, inside = _look(pictures[layer], h, curves, spots)
         counts.append(inside.sum(1))
         means.append((values * inside).sum(1) / counts[-1].clamp(min=1))
     line, beside, border, turf = means
@@ -155,9 +174,16 @@ def _pictures(white: np.ndarray, blur: float) -> torch.Tensor:
     return torch.tensor(np.stack(both), device=_device())
 
 
-def _climb(pictures: torch.Tensor, cameras: torch.Tensor, steps: int, rate: float) -> torch.Tensor:
+def _climb(
+    pictures: torch.Tensor,
+    cameras: torch.Tensor,
+    limits: tuple[torch.Tensor, torch.Tensor],
+    steps: int,
+    rate: float,
+) -> torch.Tensor:
     """Nudge each camera uphill until the paint fits it better."""
-    low, high, step = (torch.tensor(v, device=cameras.device) for v in (LOWEST, HIGHEST, STEP))
+    low, high = limits
+    step = torch.tensor(STEP, device=cameras.device)
     moved = ((cameras - low) / step).detach().requires_grad_(True)
     adam = torch.optim.Adam([moved], lr=rate)
     for _ in range(steps):
@@ -213,33 +239,39 @@ def _jump(cameras: torch.Tensor) -> torch.Tensor:
     return torch.cat(moved)
 
 
-def search(white: np.ndarray, count: int = 4, seed: int = 0) -> list[np.ndarray]:
-    """Likely homographies from field yards to perfect-lens pixels, best first.
+def search(
+    white: np.ndarray, heights: tuple[float, float], count: int = 4, seed: int = 0
+) -> list[FieldMap]:
+    """Likely rough maps of the field for a camera between two heights, best first.
 
     They can be out by whole yard lines.
     """
     height, width = white.shape
     device = _device()
     random = torch.Generator(device).manual_seed(seed)
-    low, high = torch.tensor(LOWEST, device=device), torch.tensor(HIGHEST, device=device)
+    low = torch.tensor((*LOWEST, heights[0]), device=device)
+    high = torch.tensor((*HIGHEST, heights[1]), device=device)
+    limits = low, high
     pictures = {blur: _pictures(white, blur) for blur in (10, 8, 5, 3, 2)}
 
-    cameras = low + (high - low) * torch.rand(TRIES, len(LOWEST), generator=random, device=device)
+    cameras = low + (high - low) * torch.rand(TRIES, len(low), generator=random, device=device)
     with torch.no_grad():
         scores = torch.cat([_score(pictures[10], part) for part in cameras.split(8000)])
     cameras = cameras[scores.topk(256).indices]
-    cameras = _climb(pictures[10], cameras, 25, 0.15)
-    cameras = _climb(pictures[5], cameras, 25, 0.08)
+    cameras = _climb(pictures[10], cameras, limits, 25, 0.15)
+    cameras = _climb(pictures[5], cameras, limits, 25, 0.08)
     for _ in range(2):
         cameras = _jump(_best(pictures[5], cameras, 24))
         cameras = torch.minimum(torch.maximum(cameras, low), high)
-        cameras = _climb(pictures[8], cameras, 25, 0.12)
-        cameras = _climb(pictures[5], cameras, 20, 0.06)
+        cameras = _climb(pictures[8], cameras, limits, 25, 0.12)
+        cameras = _climb(pictures[5], cameras, limits, 20, 0.06)
     cameras = _best(pictures[5], cameras, 32)
-    cameras = _climb(pictures[3], cameras, 30, 0.04)
-    cameras = _climb(pictures[2], cameras, 30, 0.02)
+    cameras = _climb(pictures[3], cameras, limits, 30, 0.04)
+    cameras = _climb(pictures[2], cameras, limits, 30, 0.02)
     cameras = _best(pictures[2], cameras, count)
-    return list(_homographies(cameras, width, height).cpu().numpy().astype(float))
+    maps = _homographies(cameras, width, height).cpu().numpy().astype(float)
+    curves = _curves(cameras).tolist()
+    return [FieldMap(h, Lens(c, width, height)) for h, c in zip(maps, curves, strict=True)]
 
 
 @lru_cache(maxsize=1)
@@ -326,7 +358,7 @@ def read_numbers(strips: np.ndarray) -> Numbers:
     match = np.mean(matches, axis=0)
     best = int(match.argmax())
     lead = match[best] - np.delete(match, best).max()
-    return Numbers(SHIFTS[best], float(match[best]), float(lead))
+    return Numbers(SHIFTS[best], float(min(side[best] for side in matches)), float(lead))
 
 
 def shifted(view: FieldMap, shift: float) -> FieldMap:
@@ -348,13 +380,18 @@ def difference(a: FieldMap, b: FieldMap) -> float:
 
 def locate(white: np.ndarray) -> tuple[Fit, Numbers] | None:
     """The field in one picture, or None if nothing convincing was found."""
+    answers = (_locate(white, heights) for heights in HEIGHTS)
+    return next((a for a in answers if a is not None), None)
+
+
+def _locate(white: np.ndarray, heights: tuple[float, float]) -> tuple[Fit, Numbers] | None:
     height, width = white.shape
     across = np.linspace(2, field.WIDTH - 2, 5)
     grid = np.array([(x, y) for x in range(5, 116, 10) for y in across], float)
-    for h in search(white):
+    for rough in search(white, heights):
         # Where these spots appear, as if someone had clicked on them.
-        clicks = FieldMap(h, Lens(CURVE, width, height)).to_image(grid)
-        depth = np.column_stack([grid, np.ones(len(grid))]) @ h[2]
+        clicks = rough.to_image(grid)
+        depth = np.column_stack([grid, np.ones(len(grid))]) @ rough.h[2]
         inside = (depth > 1) & (clicks > 0).all(axis=1) & (clicks < [width, height]).all(axis=1)
         if inside.sum() < 6:
             continue

@@ -44,6 +44,48 @@ def test_the_field_is_found_without_clicks(numbered):
     assert off(fit.map, actual) < 0.1
 
 
+def low_camera(aim: tuple[float, float], size: float) -> FieldMap:
+    """The view from a camera 15 yards up, where most stand 50 or more."""
+    camera = torch.tensor([[*aim, size, 0.01, 57.0, -48.0, 15.0]])
+    h = locate._homographies(camera, *SIZE)[0].double().numpy()
+    return FieldMap(h, Lens(float(locate._curves(camera)[0]), *SIZE))
+
+
+@needs_gpu
+def test_the_field_is_found_from_a_low_camera(numbered):
+    actual = low_camera((45.0, 28.0), 0.0125)
+    answer = locate.locate(whiteness(photograph(numbered, actual)))
+    assert answer is not None
+    assert off(answer[0].map, actual) < 0.1
+
+
+def test_numbers_must_fit_on_both_sides(numbered):
+    actual = view(curve=0.015, zoom=1.3)
+    white = whiteness(photograph(numbered, actual))
+    assert locate.read_numbers(locate.number_strips(white, actual)).clear
+    # The same map with the near sideline 4 yards out and the far one right.
+    grow = (field.WIDTH - 4) / field.WIDTH
+    squeeze = np.array([[1, 0, 0], [0, grow, 4], [0, 0, 1.0]])
+    stretched = FieldMap(actual.h @ np.linalg.inv(squeeze), actual.lens)
+    assert not locate.read_numbers(locate.number_strips(white, stretched)).clear
+
+
+def test_curvature_follows_the_zoom_as_on_the_dev_plays():
+    # Straight ahead from 80 yards away, so that only the size of a yard sets the zoom.
+    wide, middle, close = 1.0 / 160, 2.7 / 160, 6.0 / 160
+    rows = [[60.0, 0.0, size, 0.0, 60.0, -80.0, 1e-3] for size in (wide, middle, close)]
+    curves = locate._curves(torch.tensor(rows)).tolist()
+    assert curves == pytest.approx(
+        [locate.CURVES[0], locate.CURVES[2], locate.CURVES[-1]], abs=1e-5
+    )
+
+
+def test_small_videos_are_enlarged_and_others_left_alone():
+    small, usual = np.zeros((720, 1280, 3), np.uint8), np.zeros((1080, 1920, 3), np.uint8)
+    assert pipeline.full_size(small).shape == (1080, 1920, 3)
+    assert pipeline.full_size(usual) is usual
+
+
 @needs_gpu
 def test_a_field_without_numbers_is_not_guessed(painted):  # noqa: F811
     # Midfield only, so nothing but the numbers could say which yard line is which.
@@ -182,6 +224,17 @@ def test_clicks_are_only_used_when_asked_for(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline.locate, "find", lambda whites: ([], "too much snow"))
     with pytest.raises(pipeline.MappingError, match="too much snow.*--clicks"):
         used(redo=True)
+
+
+def test_each_frame_keeps_its_own_curvature(monkeypatch, tmp_path):
+    zooming = [Fit(view(curve=c), 1.0, 0.9, 500) for c in (0.0175, 0.0, -0.03)]
+    monkeypatch.setattr(pipeline, "CACHE", tmp_path)
+    monkeypatch.setattr(pipeline, "clip_path", lambda play, view: tmp_path)
+    blank = np.zeros((2, 2, 3), np.uint8)
+    monkeypatch.setattr(pipeline, "read_frames", lambda path: iter([(n, blank) for n in (0, 2, 4)]))
+    monkeypatch.setattr(pipeline.locate, "find", lambda whites: (zooming, ""))
+    maps, _ = pipeline.field_maps("play")
+    assert [maps[n].lens.curve for n in (0, 2, 4)] == [0.0175, 0.0, -0.03]
 
 
 def test_a_refused_clip_is_reported_and_not_scored(monkeypatch):

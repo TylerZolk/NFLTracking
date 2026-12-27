@@ -20,7 +20,7 @@ VIEWS = ("All29", "Sideline", "Endzone")
 
 
 def plays(split: str) -> list[str]:
-    """Play IDs in one split: 'dev', 'test', 'test2' or 'test3'."""
+    """Play IDs in one split: 'dev', 'test', 'test2', 'test3' or 'test4'."""
     return yaml.safe_load(SPLITS.read_text())[split]
 
 

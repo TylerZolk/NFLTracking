@@ -12,7 +12,7 @@ import numpy as np
 from nfltrack import field
 from nfltrack.calibrate import draw_lines, start, whiteness
 from nfltrack.data import clip_path, snap_seconds
-from nfltrack.pipeline import STRIDE, clicks_path, seconds_per_frame
+from nfltrack.pipeline import STRIDE, clicks_path, full_size, seconds_per_frame
 
 WINDOW = "nfltrack calibrate"
 ENTER, BACKSPACE, ESCAPE = 13, 8, 27
@@ -92,6 +92,7 @@ def calibrate(play: str, view: str = "All29") -> bool:
     video.release()
     if not ok:
         raise FileNotFoundError(f"Cannot read frame {frame} of {path}")
+    image = full_size(image)
 
     session = Session()
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
