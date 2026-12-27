@@ -1,5 +1,5 @@
 # One play per game, drawn at random before any video was watched.
-# Tune on dev only. Never tune on test, test2 or test3.
+# Tune on dev only. Never tune on test, test2, test3 or test4.
 # The first 5 dev plays and `test` date from Phase 1. The other 15 dev plays and `test2` were
 # added for Phase 2c, because five plays were too few to tell a better tracker from luck.
 dev:
@@ -68,3 +68,45 @@ test3:
   - "58558_000573"
   - "58561_003088"
   - "58580_003294"
+# Drawn for Phase 3b (low cameras, small videos and zooming). 40, because those are rare.
+test4:
+  - "58173_003606"
+  - "58202_000546"
+  - "58203_003141"
+  - "58205_000809"
+  - "58215_002887"
+  - "58217_002635"
+  - "58227_000943"
+  - "58233_001668"
+  - "58241_001260"
+  - "58245_002594"
+  - "58247_003522"
+  - "58254_002516"
+  - "58270_002527"
+  - "58279_002309"
+  - "58284_002768"
+  - "58291_001043"
+  - "58297_002555"
+  - "58306_002362"
+  - "58311_001819"
+  - "58314_003381"
+  - "58325_003176"
+  - "58330_000759"
+  - "58341_002805"
+  - "58346_002013"
+  - "58354_002499"
+  - "58366_001484"
+  - "58377_003872"
+  - "58382_000973"
+  - "58418_000608"
+  - "58512_002068"
+  - "58516_003014"
+  - "58526_001849"
+  - "58540_002206"
+  - "58541_000795"
+  - "58544_002496"
+  - "58551_003569"
+  - "58555_002563"
+  - "58564_000452"
+  - "58567_004074"
+  - "58575_003081"
